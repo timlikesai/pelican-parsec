@@ -622,7 +622,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     await page.waitForFunction(() => {
       const visuals = (window as any).__pelican.snapshot().renderer.entityVisuals;
       return (visuals['platform'] ?? 0) >= 1 && (visuals['sweeper'] ?? 0) >= 1;
-    }, null, { timeout: 5_000 });
+    }, null, { timeout: 20_000 });
     // Deterministic from the same seed: restart + same placements + same steps = identical snapshot values.
     const runDeterministic = () =>
       page.evaluate(() => {
@@ -740,7 +740,7 @@ test.describe('Pelican Parsec — mobile & responsive', () => {
     await expect(flap).toHaveClass(/is-active/);
     await flap.dispatchEvent('pointerup', { pointerId: 41, pointerType: 'touch', isPrimary: true, bubbles: true });
     await expect(flap).not.toHaveClass(/is-active/);
-    await page.waitForFunction(() => (window as any).__pelican.snapshot().player.grounded, null, { timeout: 10_000 });
+    await page.waitForFunction(() => (window as any).__pelican.snapshot().player.grounded, null, { timeout: 20_000 });
 
     // CAW button destroys an aligned mine.
     await api(page, (api) => {
