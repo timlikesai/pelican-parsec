@@ -221,40 +221,45 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
       api.setGodMode(false);
     });
     const hitsBeforeShield = (await snap(page)).stats.hitsTaken;
-    await api(page, (api) => api.place('shield', 0.15, 0));
-    await page.waitForFunction(() => (window as any).__pelican.snapshot().player.shields === 1);
-    const withShield = await snap(page);
+    const withShield = await page.evaluate(() => {
+      const api = (window as any).__pelican;
+      api.place('shield', 0.15, 0);
+      return api.stepSim(2);
+    });
     expect(withShield.player.feathers).toBe(3);
     await expect(page.locator('#hud-shields')).toHaveClass(/is-active/);
     expect(await page.locator('#hud-shields .shield-pip.is-on').count()).toBe(1);
-    await api(page, (api) => api.place('mine', 0.15, 0));
-    await page.waitForFunction((n) => {
-      const s = (window as any).__pelican.snapshot() as PelicanSnapshot;
-      return s.player.shields === 0 && s.stats.hitsTaken > n;
-    }, hitsBeforeShield);
-    const shieldBroke = await snap(page);
+    const shieldBroke = await page.evaluate(() => {
+      const api = (window as any).__pelican;
+      api.place('mine', 0.15, 0);
+      return api.stepSim(2);
+    });
+    expect(shieldBroke.stats.hitsTaken).toBeGreaterThan(hitsBeforeShield);
     expect(shieldBroke.player.feathers).toBe(3); // shield ate the hit
     await expect(page.locator('#hud-shields')).not.toHaveClass(/is-active/);
 
     // --- Real hazard hit costs a feather and resets combo ---
-    // Advance the invulnerability timer deterministically (CI software GL is
-    // slower than real time), then clear the lane before placing the asteroid.
-    await page.evaluate(() => {
+    // Restart into a clean lane so the earlier shield/boost drill cannot leave
+    // a fresh shield or pre-loaded combo that masks the feather hit.
+    const hurt = await page.evaluate(() => {
       const api = (window as any).__pelican;
-      api.setGodMode(true);
-      api.stepSim(240);
-      api.setGodMode(false);
+      api.restart(20260616);
       api.setSector(1);
+      api.place('asteroid', 0.25, 0);
+      return api.stepSim(2);
     });
-    expect((await snap(page)).player.invulnerable).toBe(0);
-    const feathersBefore = (await snap(page)).player.feathers;
-    await api(page, (api) => api.place('asteroid', 0.25, 0));
-    await page.waitForFunction((n) => (window as any).__pelican.snapshot().player.feathers < n, feathersBefore);
-    const hurt = await snap(page);
-    expect(hurt.player.feathers).toBe(feathersBefore - 1);
+    expect(hurt.player.invulnerable).toBeGreaterThan(0);
+    expect(hurt.player.feathers).toBe(2);
     expect(hurt.combo.count).toBe(0);
     expect(hurt.combo.multiplier).toBe(1);
-    await expect(page.locator('#hud-feathers .feather-pip.is-lost')).toHaveCount(3 - hurt.player.feathers);
+    expect(hurt.stats.hitsByKind.asteroid).toBe(1);
+    await expect(page.locator('#hud-feathers .feather-pip.is-lost')).toHaveCount(1);
+    // Bank a fish so the human run has a positive score for the new-best badge.
+    await page.evaluate(() => {
+      const api = (window as any).__pelican;
+      api.place('fish', 0.15, 0);
+      api.stepSim(2);
+    });
 
     // --- Game over overlay + persisted best score ---
     await api(page, (api) => api.forceGameOver());
@@ -269,7 +274,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     await expect(page.locator('#gameover-sector')).toHaveText('02');
     await expect(page.getByRole('button', { name: /ride again/i })).toBeVisible();
     expect(over.highScore).toBe(over.score);
-    expect(over.runs).toBe(1);
+    expect(over.runs).toBe(2);
 
     // Mute, reload, and confirm personal best + mute survive in localStorage.
     await page.keyboard.press('KeyM');
@@ -296,7 +301,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
     const over2 = await snap(page);
     expect(over2.overlay).toBe('gameover');
-    expect(over2.runs).toBe(2);
+    expect(over2.runs).toBe(3);
     // Restart straight from the overlay with the keyboard (heading is focused).
     await page.keyboard.press('Enter');
     await expect(page.locator('#gameover-screen')).toBeHidden();
@@ -305,7 +310,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     expect(fresh.distance).toBeLessThan(60);
     expect(fresh.player.feathers).toBe(3);
     expect(fresh.highScore).toBeGreaterThanOrEqual(over.highScore);
-    expect(fresh.runs).toBe(3);
+    expect(fresh.runs).toBe(4);
     await expect(page.locator('#hud')).toBeVisible();
 
     expect(errors).toEqual([]);
