@@ -69,7 +69,7 @@ Operating principles:
 - `src/render/PerformanceGovernor.ts`: deterministic, DOM-free frame governor (warmup, hysteresis
   windows, cooldown, min/max render scale), unit-tested; `?quality=high`/`setAutoQuality(false)`
   pin quality for reproducible captures.
-- Instanced pylons/beacons (`TrackRenderer.ts`), paused-scene GPU render skip, menu phases capped at ≤30 fps with accumulated dt, governor sampling only gameplay frames, all backdrop-filters removed, default-framebuffer antialias off, popup DOM pooling, single ResizeObserver resize path, improved `FxParticles` pooling, `V2EntityArt.ts` for sweepers/platforms.
+- Instanced pylons/beacons (`TrackRenderer.ts`), paused-scene GPU render skip, menu phases capped at ≤30 fps with accumulated dt, governor sampling only gameplay frames, all backdrop-filters removed, default-framebuffer antialias off + CPU rasterizer (SwiftShader/llvmpipe) MSAA/DPR fallback, popup DOM pooling, single ResizeObserver resize path, improved `FxParticles` pooling, `V2EntityArt.ts` for sweepers/platforms.
 - Modern web platform pass documented in [reviews/web-standards-review.md](reviews/web-standards-review.md): native `<dialog>` pause/results, native-control-safe Enter/Space, dialog-scoped live announcers, status-bubble copy button, safe-center 320 px layouts, 44 px coarse targets, safe-area padding, targeted reduced-motion CSS, forced-colors fallbacks, contrast fixes.
 - `src/audio/AudioEngine.ts`: fully synthesized (no asset downloads), six sector progressions,
   intensity crossfades, pause ducking, SFX suite.

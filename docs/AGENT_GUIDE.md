@@ -12,7 +12,7 @@ deterministic, renderer-agnostic core (`src/game/simulation.ts`); everything els
 npm install            # once
 npm run dev            # Vite dev server → http://127.0.0.1:5173
 npm test               # Vitest: 190 tests across 11 files (~0.7 s)
-npm run test:e2e       # Playwright: 11 browser specs (~1.7 min, software WebGL)
+npm run test:e2e       # Playwright: 11 browser specs (~1 min local, ~4 min CI software GL)
 npm run check          # typecheck + unit tests + production build
 npm run build          # tsc --noEmit && vite build → dist/
 npm run preview        # serve dist/ → http://127.0.0.1:4173
@@ -94,7 +94,7 @@ in the wrong phase. `snapshot()` returns a JSON-safe `PelicanSnapshot`.
 | `setSeed(seed)` | stages a seed for the **next** run only (does not restart) |
 | `setSector(index)` | → `true` iff `playing`; teleports to `index*360 + 4 m`, clears lane/projectiles, sets `lastPattern = 'debug-reset'` and arms the sector signature set-piece as the very next spawn (never the run opening) |
 | `place(kind, dx, dy)` | → new entity id or `null` (not `playing`/unknown kind). `dx` = metres ahead of the player. **`dy` semantics:** for `'platform'` it is the deck's **absolute top height** (clamped ≥ 0.5, width 5.6); for every other kind it is an offset above the player's centre. Sweepers get `bobAmp 0.6 / bobFreq 1.35`, drones drift `vx -1.35`. Kinds: `fish stardust shield asteroid mine drone crystal sweeper platform`. |
-| `stepSim(steps, input?)` | advances `clamp(steps, 0, 7200)` fixed steps **inside one call** and returns a fresh snapshot. Uses the engaged bot's `decide()` when autopilot is active; otherwise applies `input` (`{flapHeld, diveHeld, boostHeld, flapPressed, firePressed}`, all default false — note the same input repeats every step, so use `stepSim(1, {flapPressed: true})` for a single tap). Resets the frame accumulator; processes events (SFX/HUD side effects) each step. `flapPressed`/`firePressed` apply like a tap on the **first step only**; held flags (`flapHeld`, `diveHeld`, `boostHeld`) persist across all steps. Batches reaching 30 fixed steps since the last rendered frame flush transient popups/rings/banners so fast-forwarding cannot pile FX into one frame (state, HUD values and overlays are kept). |
+| `stepSim(steps, input?)` | advances `clamp(steps, 0, 7200)` fixed steps **inside one call** and returns a fresh snapshot. Uses the engaged bot's `decide()` when autopilot is active; otherwise applies `input` (`{flapHeld, diveHeld, boostHeld, flapPressed, firePressed}`, all default false). Resets the frame accumulator; processes events (SFX/HUD side effects) each step. `flapPressed`/`firePressed` apply like a tap on the **first step only**; held flags (`flapHeld`, `diveHeld`, `boostHeld`) persist across all steps. Batches reaching 30 fixed steps since the last rendered frame flush transient popups/rings/banners so fast-forwarding cannot pile FX into one frame (state, HUD values and overlays are kept). |
 | `dumpEntities()` | → `DebugEntity[]`: `{id, kind, x, dx, y, baseY, radius, w?, bobAmp, bobFreq, alive, age}` (`dx` = signed distance ahead of player) |
 | `scheduler()` | → `{nextSpawnAt, distanceToNextSpawn, lastPattern, sectorSignaturePending, lastShieldAt, lastShieldCooldownRemaining, rngState}` |
 | `setAutoplay(setting)` | → `true` when autopilot is/will be engaged. `'off'` or a skill; mid-run it (re)creates the bot on the live state and resets its memory. |
@@ -105,11 +105,11 @@ Key snapshot fields: `phase` (`title|playing|paused|gameover`), `overlay` (`none
 `seed`/`seedLabel` (`random|seed|daily|autoplay`)/`urlSeed`, `autopilot` (`{enabled, skill, selected}`),
 `scheduler` (as above), `stats` (`RunStats` incl. `hitsByKind: Record<'asteroid'|'mine'|'drone'|'crystal'|'sweeper', number>`,
 `sectorClears`, `flawlessSectors`, `platformsLanded`), `entities/hazards/pickups/platforms/projectiles` counts,
-`player` (`y vy grounded feathers shields wingEnergy boostEnergy boosting invulnerable coyote`),
+`player` (`y vy grounded feathers shields wingEnergy boostEnergy boosting invulnerable coyote dropThrough`),
 `combo`, `godMode`, `highScore/bestDistance/runs/muted`, `popups`, `peakSpeedKmh`,
 `camera` (`{aspect, fov, z, camZ, x, viewW, viewH}`), and
 `renderer`: `{calls, triangles, sceneObjects, sceneTriangles, width, height, pixelRatio, bloomStrength,
-renderScale, fpsEstimate, autoQuality, governorReductions, governorUpgrades, liveParticles}`.
+renderScale, fpsEstimate, autoQuality, softwareRenderer, governorReductions, governorUpgrades, liveParticles}`.
 
 ### Playwright snippets (base `http://127.0.0.1:5173`)
 
