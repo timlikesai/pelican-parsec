@@ -2805,8 +2805,7 @@ dialog:modal {
   .touch-btn,
   .chip-btn,
   .mini-btn,
-  .btn__arrow,
-  .loading-screen {
+  .btn__arrow {
     transition: none !important;
   }
 }

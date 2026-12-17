@@ -1166,10 +1166,10 @@ function boot(): void {
     window.addEventListener('orientationchange', () => setTimeout(doResize, 60));
   }
 
-  // Initial title-screen composition + curtain lift.
+  // Initial title-screen composition.
   window.__pelican = makeDebugApi();
   updateBestLabels();
-  hud.setPhase('title'); // CSS fades the loading curtain away over the first rendered frame
+  hud.setPhase('title'); // CSS hides the loading screen once the title phase is set
   doResize();
   renderer.update(state, 0);
 

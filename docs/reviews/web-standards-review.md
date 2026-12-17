@@ -34,4 +34,6 @@ No P0 issues were found. The reviews identified two genuine product bugs (global
 - `npx playwright test` → **11 passed** (~1.6 min) including desktop playthrough, systems/persistence, secondary controls, audio, run options/copy, URL autoplay parity, V2 debug bridge, mobile landscape/portrait, native dialogs, reduced motion and 320 px phone.
 - `legacy-scan src --json` and `legacy-scan index.html --json` → 0 findings.
 
+- GitHub Actions CI run [49993026218](https://github.com/timlikesai/pelican-parsec/actions/runs/49993026218) on `11ad9ce`: **check** (typecheck + 190 unit + build) and **Playwright end-to-end** both green on Ubuntu + SwiftShader.
+
 Modern Web Guidance shaped the standards audit, native-dialog design, live-region/announcer routing, copy-button pattern, reduced-motion refactor, touch-target and safe-area fixes, and the CI verification loop.
