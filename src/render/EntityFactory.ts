@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { hexToNumber, type SectorPalette } from '../game/palettes';
 import type { EntityKind, GameState } from '../game/types';
+import { V2EntityArt } from './V2EntityArt';
 
 export type VisualKind = EntityKind | 'caw';
 
@@ -53,6 +54,7 @@ function glowSprite(tex: THREE.CanvasTexture, mat: THREE.SpriteMaterial, scale: 
 export class EntityFactory {
   readonly group = new THREE.Group();
   private readonly tex: THREE.CanvasTexture;
+  private readonly v2: V2EntityArt;
   private readonly pools = new Map<VisualKind, THREE.Group[]>();
   private readonly active = new Map<number, ActiveVisual>();
   private generation = 0;
@@ -92,6 +94,7 @@ export class EntityFactory {
   constructor(palette: SectorPalette) {
     this.group.name = 'entity-visuals';
     this.tex = radialTexture();
+    this.v2 = new V2EntityArt(palette);
 
     const track = <T extends THREE.Material>(m: T): T => {
       this.mats.push(m);
@@ -163,6 +166,7 @@ export class EntityFactory {
     this.cawMat.color.setHex(accent);
     this.cawGlowMat.color.setHex(accent);
     this.cawCoreMat.color.setHex(gold);
+    if (this.v2) this.v2.setPalette(p);
   }
 
   /** Reconcile visual meshes with the simulation and animate them. */
@@ -176,7 +180,7 @@ export class EntityFactory {
         this.active.set(e.id, item);
       }
       item.gen = gen;
-      this.animate(item.mesh, e.kind, e.x, e.y, e.radius, e.seed, e.rot, e.age, elapsed, dt);
+      this.animate(item.mesh, e.kind, e.x, e.y, e.radius, e.seed, e.rot, e.age, elapsed, dt, e.w ?? 0);
     }
     for (const p of state.projectiles) {
       let item = this.active.get(p.id);
@@ -185,7 +189,7 @@ export class EntityFactory {
         this.active.set(p.id, item);
       }
       item.gen = gen;
-      this.animate(item.mesh, 'caw', p.x, p.y, p.radius, 0.5, 0.5, p.age, elapsed, dt);
+      this.animate(item.mesh, 'caw', p.x, p.y, p.radius, 0.5, 0.5, p.age, elapsed, dt, 0);
     }
     for (const [id, item] of this.active) {
       if (item.gen !== gen) {
@@ -199,6 +203,15 @@ export class EntityFactory {
   reset(): void {
     for (const item of this.active.values()) this.recycle(item);
     this.active.clear();
+  }
+
+  /** Live visual mesh counts by kind (debug/E2E reconciliation guard). */
+  activeKindCounts(): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const item of this.active.values()) {
+      counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    }
+    return counts;
   }
 
   private acquire(kind: VisualKind): THREE.Group {
@@ -232,6 +245,7 @@ export class EntityFactory {
     age: number,
     elapsed: number,
     dt: number,
+    width: number,
   ): void {
     mesh.position.set(x, y, 0);
     const data = mesh.userData as VisualData;
@@ -300,6 +314,23 @@ export class EntityFactory {
       case 'caw': {
         mesh.rotation.z = elapsed * 11;
         mesh.scale.setScalar(pulseFast * (radius / 0.27));
+        break;
+      }
+      case 'platform': {
+        // V2EntityArt builds a 4-unit slab whose top surface is local y=0.
+        // Keep it slightly behind the bike so one-way pass-throughs never
+        // visually clip the hero, and stretch along X to the sim width.
+        mesh.position.set(x, y, -0.3);
+        mesh.scale.set(Math.max(0.5, width / 4), 1, 1);
+        const spin = data.spin;
+        if (spin) spin.rotation.z = elapsed * 0.55 + phase;
+        break;
+      }
+      case 'sweeper': {
+        mesh.rotation.z = 0;
+        mesh.scale.setScalar(pulse);
+        const spin = data.spin;
+        if (spin) spin.rotation.z = -elapsed * 2.6 - phase;
         break;
       }
       default:
@@ -517,6 +548,10 @@ export class EntityFactory {
         g.add((g.userData as VisualData).halo);
         break;
       }
+      case 'platform':
+        return this.v2.createPlatform();
+      case 'sweeper':
+        return this.v2.createSweeper();
       case 'caw': {
         const crescent = new THREE.Mesh(this.geo('caw-arc', () => new THREE.TorusGeometry(0.27, 0.055, 8, 20, Math.PI * 1.45)), this.cawMat);
         crescent.rotation.z = Math.PI * 0.275;
@@ -551,6 +586,7 @@ export class EntityFactory {
     this.geos.clear();
     for (const m of this.mats) m.dispose();
     this.mats.length = 0;
+    this.v2.dispose();
     this.tex.dispose();
     this.group.removeFromParent();
   }

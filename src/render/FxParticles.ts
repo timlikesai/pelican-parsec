@@ -54,6 +54,8 @@ export class FxParticles {
   private readonly gravity = new Float32Array(MAX_PARTICLES);
   private readonly drag = new Float32Array(MAX_PARTICLES);
   private cursor = 0;
+  private liveCount = 0;
+  private colorsDirty = true;
   private readonly tmpColor = new THREE.Color();
 
   constructor() {
@@ -103,6 +105,12 @@ export class FxParticles {
     this.points.name = 'fx-particles';
     this.points.frustumCulled = false;
     this.points.renderOrder = 8;
+    this.points.visible = false;
+  }
+
+  /** Number of particles still alive (used by debug stats and perf tests). */
+  get activeCount(): number {
+    return this.liveCount;
   }
 
   resize(heightCss: number, dpr: number): void {
@@ -150,6 +158,7 @@ export class FxParticles {
     for (let k = 0; k < n; k++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % MAX_PARTICLES;
+      if (this.life[i] <= 0) this.liveCount++;
       const angle = hasAngle ? baseAngle + (Math.random() - 0.5) * spread : Math.random() * TAU;
       const sp = speed * (1 - speedVar + Math.random() * speedVar * 2) * (0.55 + Math.random() * 0.65);
       const i3 = i * 3;
@@ -174,26 +183,34 @@ export class FxParticles {
       this.sizes[i] = this.size0[i];
       this.alphas[i] = this.alpha0[i];
     }
+    if (n > 0) {
+      this.colorsDirty = true;
+      this.points.visible = this.liveCount > 0;
+      const attrs = this.geometry.attributes;
+      (attrs.position as THREE.BufferAttribute).needsUpdate = true;
+      (attrs.aColor as THREE.BufferAttribute).needsUpdate = true;
+      (attrs.aSize as THREE.BufferAttribute).needsUpdate = true;
+      (attrs.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+      this.colorsDirty = false;
+    }
   }
 
   update(dt: number): void {
-    if (dt <= 0) return;
+    if (dt <= 0 || this.liveCount <= 0) {
+      if (this.liveCount <= 0) this.points.visible = false;
+      return;
+    }
     const step = Math.min(dt, 0.05);
     const pos = this.positions;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const l = this.life[i];
-      if (l <= 0) {
-        if (this.alphas[i] !== 0) {
-          this.alphas[i] = 0;
-          this.sizes[i] = 0;
-        }
-        continue;
-      }
+      if (l <= 0) continue;
       const nl = l - step;
       if (nl <= 0) {
         this.life[i] = 0;
         this.alphas[i] = 0;
         this.sizes[i] = 0;
+        this.liveCount--;
         continue;
       }
       // Half-step integration keeps fast sparkles from stuttering at low frame rates.
@@ -214,18 +231,28 @@ export class FxParticles {
     }
     const attrs = this.geometry.attributes;
     (attrs.position as THREE.BufferAttribute).needsUpdate = true;
-    (attrs.aColor as THREE.BufferAttribute).needsUpdate = true;
     (attrs.aSize as THREE.BufferAttribute).needsUpdate = true;
     (attrs.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+    if (this.colorsDirty) {
+      (attrs.aColor as THREE.BufferAttribute).needsUpdate = true;
+      this.colorsDirty = false;
+    }
+    this.points.visible = this.liveCount > 0;
   }
 
   clear(): void {
     this.life.fill(0);
     this.alphas.fill(0);
     this.sizes.fill(0);
+    this.liveCount = 0;
+    this.cursor = 0;
+    this.colorsDirty = true;
+    this.points.visible = false;
     const attrs = this.geometry.attributes;
-    (attrs.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+    (attrs.position as THREE.BufferAttribute).needsUpdate = true;
+    (attrs.aColor as THREE.BufferAttribute).needsUpdate = true;
     (attrs.aSize as THREE.BufferAttribute).needsUpdate = true;
+    (attrs.aAlpha as THREE.BufferAttribute).needsUpdate = true;
   }
 
   dispose(): void {

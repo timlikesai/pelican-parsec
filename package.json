@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Pelican Parsec — a cosmic side-scrolling pelican-on-a-bicycle game built with Three.js.",
+  "description": "Pelican Parsec \u2014 a cosmic side-scrolling pelican-on-a-bicycle game built with Three.js.",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc --noEmit && vite build",
@@ -12,6 +12,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "autoplay": "tsx scripts/autoplay.ts",
+    "autoplay:ladder": "tsx scripts/autoplay.ts --ladder --seconds 120",
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
@@ -21,6 +23,7 @@
     "@playwright/test": "^1.58.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.183.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.0",
     "vite": "^7.3.0",
     "vitest": "^4.0.0"

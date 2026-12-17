@@ -8,6 +8,7 @@ import { TrackRenderer } from './TrackRenderer';
 import { EntityFactory } from './EntityFactory';
 import { PelicanRig } from './PelicanRig';
 import { FxParticles } from './FxParticles';
+import { PerformanceGovernor } from './PerformanceGovernor';
 import { hexToNumber, paletteForSector, type SectorPalette } from '../game/palettes';
 import { PLAYER_X, TITLE_SPEED } from '../game/simulation';
 import type { GameState, SimEvent } from '../game/types';
@@ -20,12 +21,16 @@ const BASE_Z = 15.1;
 const MIN_HALF_WIDTH = 8.2;
 const FOV_TAN = Math.tan((BASE_FOV * Math.PI) / 360);
 const POPUP_LIFETIME = 1.15;
+/** Menu scenes only need 30 fps; gameplay stays uncapped for the governor. */
+const MENU_FRAME_INTERVAL = 1 / 30;
 
 export interface GameRendererOptions {
   canvas: HTMLCanvasElement;
   popupLayer: HTMLElement;
   reducedMotion?: boolean;
   seed?: number;
+  /** Adaptive resolution governor (default true). Disable for fixed-quality captures/tests. */
+  autoQuality?: boolean;
 }
 
 export interface RendererStats {
@@ -37,8 +42,19 @@ export interface RendererStats {
   sceneTriangles: number;
   width: number;
   height: number;
+  /** Effective device pixel ratio after adaptive quality scaling. */
   pixelRatio: number;
   bloomStrength: number;
+  /** Adaptive quality multiplier (1 = full, ~0.6 = floor). */
+  renderScale: number;
+  /** Most recent completed governor sampling window in frames per second (0 before first). */
+  fpsEstimate: number;
+  autoQuality: boolean;
+  governorReductions: number;
+  governorUpgrades: number;
+  liveParticles: number;
+  /** Currently rendered entity groups by kind (id reconciliation guard). */
+  entityVisuals: Record<string, number>;
 }
 
 interface PopupItem {
@@ -88,10 +104,16 @@ export class GameRenderer {
   private readonly ringGroup = new THREE.Group();
   private readonly rings: RingFx[] = [];
   private readonly popups: PopupItem[] = [];
+  private readonly popupPool: HTMLDivElement[] = [];
+  private readonly governor: PerformanceGovernor;
 
   private palette: SectorPalette = paletteForSector(0);
   private lastSector = -1;
   private elapsed = 0;
+  private baseDpr = 1;
+  private wasPaused = false;
+  private menuAcc = 0;
+  private needsRedraw = true;
   private boostBlur = 0;
   private shake = 0;
   private viewW = 1280;
@@ -113,10 +135,12 @@ export class GameRenderer {
     this.canvas = options.canvas;
     this.popupLayer = options.popupLayer;
     this.reducedMotion = options.reducedMotion ?? false;
+    this.governor = new PerformanceGovernor({ initialScale: 1, minScale: 0.6, maxScale: 1 });
+    if (options.autoQuality === false) this.governor.reset(1, false);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
+      antialias: false, // scene MSAA lives on the composer target; default framebuffer is a quad
       alpha: false,
       powerPreference: 'high-performance',
       stencil: false,
@@ -125,6 +149,8 @@ export class GameRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = false;
+    // Keep accumulating renderer.info across all composer passes; stats reset per frame below.
+    this.renderer.info.autoReset = false;
     this.renderer.setClearColor(0x050217, 1);
 
     this.scene = new THREE.Scene();
@@ -207,7 +233,8 @@ export class GameRenderer {
     this.viewH = h;
     this.aspect = w / h;
     const cap = this.aspect < 1 ? 1.5 : 1.75;
-    this.dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, cap);
+    this.baseDpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, cap);
+    this.dpr = this.resolveDpr();
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(this.dpr);
@@ -225,6 +252,39 @@ export class GameRenderer {
 
     this.backdrop.resize(w, h);
     this.particles.resize(h, this.dpr);
+    this.needsRedraw = true;
+    this.wasPaused = false;
+  }
+
+  private resolveDpr(): number {
+    return Math.max(0.5, Math.min(1.75, this.baseDpr * this.governor.scale));
+  }
+
+  /** Reallocate buffers only when the governor actually changes resolution. */
+  private applyGovernorScale(): void {
+    const next = this.resolveDpr();
+    if (Math.abs(next - this.dpr) < 0.015) {
+      this.dpr = next;
+      return;
+    }
+    this.dpr = next;
+    this.renderer.setPixelRatio(next);
+    this.composer.setPixelRatio(next);
+    this.composer.setSize(this.viewW, this.viewH);
+    this.particles.resize(this.viewH, next);
+    this.backdrop.qualityScale = this.governor.scale;
+    this.needsRedraw = true;
+  }
+
+  /** Toggle adaptive resolution at runtime (debug/E2E and preference controls). */
+  setAutoQuality(enabled: boolean): void {
+    if (enabled === this.governor.enabled) return;
+    if (enabled) {
+      this.governor.setEnabled(true);
+    } else {
+      this.governor.reset(1, false);
+      this.applyGovernorScale();
+    }
   }
 
   private applyPaletteVisuals(p: SectorPalette, immediate: boolean): void {
@@ -253,7 +313,9 @@ export class GameRenderer {
       const geom = mesh.geometry as THREE.BufferGeometry | undefined;
       if (!geom) return;
       const tri = geom.getIndex() ? geom.getIndex()!.count / 3 : (geom.getAttribute('position')?.count ?? 0) / 3;
-      const instances = (mesh as { count?: number }).count && (geom as { isInstancedBufferGeometry?: boolean }).isInstancedBufferGeometry ? (mesh as { count: number }).count : 1;
+      const instances = (mesh as { isInstancedMesh?: boolean; count?: number }).isInstancedMesh
+        ? (mesh as { count: number }).count
+        : 1;
       sceneTriangles += tri * instances;
     });
     return {
@@ -265,6 +327,13 @@ export class GameRenderer {
       height: this.viewH,
       pixelRatio: this.dpr,
       bloomStrength: this.bloomPass.strength,
+      renderScale: this.governor.scale,
+      fpsEstimate: this.governor.fps,
+      autoQuality: this.governor.enabled,
+      governorReductions: this.governor.reductions,
+      governorUpgrades: this.governor.upgrades,
+      liveParticles: this.particles.activeCount,
+      entityVisuals: this.entities.activeKindCounts(),
     };
   }
 
@@ -312,12 +381,13 @@ export class GameRenderer {
   ): void {
     while (this.popups.length >= 20) {
       const old = this.popups.shift()!;
-      old.el.remove();
+      this.releasePopup(old.el);
     }
-    const el = document.createElement('div');
+    const el = this.popupPool.pop() ?? document.createElement('div');
     el.className = 'popup popup--' + tone;
     el.textContent = text;
     el.style.opacity = '0';
+    el.style.transform = '';
     this.popupLayer.appendChild(el);
     // Stagger rapid popups through five visual lanes so combo clusters stay legible.
     const slot = this.popupSeq++ % 5;
@@ -330,6 +400,14 @@ export class GameRenderer {
       drift: (slot % 2 === 0 ? -1 : 1) * (12 + slot * 5) + (Math.random() - 0.5) * 10,
       scale: tone === 'big' ? 1.18 : 1,
     });
+  }
+
+  /** Detach a finished popup but keep its node for reuse (no DOM churn). */
+  private releasePopup(el: HTMLDivElement): void {
+    el.remove();
+    el.style.opacity = '0';
+    el.style.transform = '';
+    if (this.popupPool.length < 24) this.popupPool.push(el);
   }
 
   private addRing(
@@ -382,8 +460,7 @@ export class GameRenderer {
       const p = this.popups[i];
       if (!frozen) p.age += dt;
       if (p.age >= p.life) {
-        p.el.remove();
-        this.popups.splice(i, 1);
+        this.releasePopup(p.el);
         continue;
       }
       const t = p.age / p.life;
@@ -425,14 +502,16 @@ export class GameRenderer {
             angle: Math.PI, spread: 1.5, vx: -state.speed * 0.22,
           });
           break;
-        case 'land':
-          this.particles.burst(PLAYER_X - 0.1, 0.12, p.trackGlow, 7, {
+        case 'land': {
+          const groundY = Math.max(0.08, y + 0.06);
+          this.particles.burst(PLAYER_X - 0.1, groundY, p.trackGlow, 7, {
             speed: 2.7, life: 0.4, size: 0.13, sizeEnd: 0.02, gravity: -3.5, alpha: 0.75,
             angle: Math.PI, spread: 2.2, vx: -state.speed * 0.16,
           });
-          this.addRing(PLAYER_X, 0.14, p.trackGlow, 0.4, 1.5, 0.3, 0.55);
+          this.addRing(PLAYER_X, groundY + 0.04, p.trackGlow, 0.4, 1.5, 0.3, y > 0.05 ? 0.72 : 0.55);
           this.addShake(Math.min(0.16, Math.max(0.03, value / 140)));
           break;
+        }
         case 'fire':
           this.particles.burst(x, y, p.accent, 5, {
             speed: 6.8, life: 0.24, size: 0.16, sizeEnd: 0.02, gravity: -1, alpha: 0.95,
@@ -517,7 +596,13 @@ export class GameRenderer {
           break;
         case 'destroy': {
           const burstColor =
-            ev.kind === 'drone' ? p.accent2 : ev.kind === 'crystal' ? '#c58cff' : '#ff6b8a';
+            ev.kind === 'drone'
+              ? p.accent2
+              : ev.kind === 'crystal'
+                ? '#c58cff'
+                : ev.kind === 'sweeper'
+                  ? '#ffb15c'
+                  : '#ff6b8a';
           this.addPopup('+' + value, x, y + 0.5, 'gold');
           this.particles.burst(x, y, burstColor, 24, {
             speed: 9, speedVar: 0.65, life: 0.72, size: 0.22, sizeEnd: 0.025, gravity: -4, alpha: 1,
@@ -551,6 +636,9 @@ export class GameRenderer {
           this.particles.burst(PLAYER_X + 0.2, cy, next.gold, 12, {
             speed: 5, life: 0.7, size: 0.15, sizeEnd: 0.02, gravity: 0.6, alpha: 0.9,
           });
+          if (value > 0) {
+            this.addPopup((ev.clean ? 'FLAWLESS +' : 'SECTOR CLEAR +') + value, PLAYER_X + 0.2, py + 2.65, 'big');
+          }
           this.addShake(0.18);
           break;
         }
@@ -601,8 +689,9 @@ export class GameRenderer {
       let emit = Math.min(5, Math.floor(this.exhaustAcc));
       this.exhaustAcc -= Math.floor(this.exhaustAcc);
       if (emit > 0) {
-        this.rig.group.updateMatrixWorld(true);
-        this.rig.exhaustAnchor.getWorldPosition(this.tmpWorld);
+        // Matches the rig's exhaust anchor (scaled 0.9) without forcing an extra
+        // matrix-tree update; the renderer refreshes matrices once during draw.
+        this.tmpWorld.set(PLAYER_X - 0.82, (title ? 0 : p.y) + 0.43, 0.5);
         for (let i = 0; i < emit; i++) {
           const useGold = boost > 0.35 && i % 2 === 0;
           this.particles.burst(this.tmpWorld.x + 0.05, this.tmpWorld.y + 0.02, useGold ? this.palette.gold : this.palette.trackGlow, 1, {
@@ -689,7 +778,30 @@ export class GameRenderer {
   update(state: GameState, dtInput: number): void {
     const rawDt = Math.max(0, Math.min(dtInput, 0.05));
     const frozen = state.phase === 'paused';
-    const step = frozen ? 0 : rawDt;
+    // While paused the world is provably static: draw one frozen frame, then
+    // skip all GPU work until resumed (or resized, which marks needsRedraw).
+    if (frozen && this.wasPaused && !this.needsRedraw) return;
+    this.wasPaused = frozen;
+
+    // Menus (title/results) are near-static: draw at ~30 fps using the
+    // accumulated dt so every animation stays real-time correct. Gameplay
+    // remains uncapped, and only gameplay frames feed the quality governor.
+    const menu = state.phase === 'title' || state.phase === 'gameover';
+    let drawDt = rawDt;
+    if (menu && !frozen) {
+      if (!this.needsRedraw) {
+        this.menuAcc += rawDt;
+        if (this.menuAcc < MENU_FRAME_INTERVAL) return;
+        drawDt = this.menuAcc;
+        this.menuAcc = 0;
+      } else {
+        this.menuAcc = 0;
+      }
+    } else if (!menu) {
+      this.menuAcc = 0;
+    }
+
+    const step = frozen ? 0 : drawDt;
     if (step > 0) this.elapsed += step;
 
     const title = state.phase === 'title';
@@ -712,27 +824,36 @@ export class GameRenderer {
     this.rig.update(state, step, this.elapsed, rigSpeed, frozen);
 
     this.updateFx(step, state, speed, title, frozen);
-    this.updateCamera(rawDt, frozen, boostTarget);
+    this.updateCamera(drawDt, frozen, boostTarget);
     this.updatePopups(step, frozen);
     this.updateRings(step);
 
-    this.composer.render(frozen ? 0 : rawDt);
+    this.renderer.info.reset();
+    this.composer.render(frozen ? 0 : drawDt);
+    this.needsRedraw = false;
+
+    if (!frozen && state.phase === 'playing') {
+      this.governor.record(drawDt);
+      this.applyGovernorScale();
+    }
   }
 
   /** Clear transient visual state between runs (particles, popups, rings, shake). */
   resetEffects(): void {
     this.particles.clear();
-    for (const p of this.popups) p.el.remove();
+    for (const p of this.popups) this.releasePopup(p.el);
     this.popups.length = 0;
     for (const r of this.rings) {
       r.active = false;
       r.mesh.visible = false;
     }
+    this.entities.reset();
     this.shake = 0;
     this.exhaustAcc = 0;
     this.cawAcc = 0;
     this.boostBlur = 0;
     this.lastSmallPopup = -10;
+    this.needsRedraw = true;
   }
 
   dispose(): void {

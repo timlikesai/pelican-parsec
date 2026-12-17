@@ -384,6 +384,11 @@ interface WispEntry {
 
 export class CosmosBackdrop {
   readonly group: THREE.Group;
+  /**
+   * Uniform budget hint for star/dust density (0.3..1), set by the renderer's
+   * adaptive quality governor. Alters only draw ranges, never RNG state.
+   */
+  qualityScale = 1;
 
   private readonly reducedMotion: boolean;
   private readonly rand: () => number;
@@ -849,11 +854,14 @@ export class CosmosBackdrop {
     }
 
     // Star parallax scroll (GPU-side modulo wrap, offsets wrapped on CPU).
+    const q = Math.min(1, Math.max(0.3, Number.isFinite(this.qualityScale) ? this.qualityScale : 1));
     for (const layer of this.starLayers) {
       const factor = layer.spec.factor * (1 + b * 0.5);
       layer.offset += step * speed * factor * scrollMotion;
       if (layer.offset >= layer.spec.width) layer.offset %= layer.spec.width;
       layer.material.uniforms.uOffset.value = layer.offset;
+      const budget = Math.max(140, Math.floor(layer.spec.count * q));
+      layer.points.geometry.setDrawRange(0, budget);
     }
     if (this.dustLayer) {
       this.dustLayer.offset += step * speed * this.dustLayer.spec.factor * scrollMotion;
@@ -861,6 +869,7 @@ export class CosmosBackdrop {
         this.dustLayer.offset %= this.dustLayer.spec.width;
       }
       this.dustLayer.material.uniforms.uOffset.value = this.dustLayer.offset;
+      this.dustLayer.points.geometry.setDrawRange(0, Math.max(50, Math.floor(DUST_COUNT * q)));
     }
 
     // Gas giant: slow bob + super-slow oscillating parallax drift.

@@ -696,7 +696,7 @@ describe('procedural world', () => {
     const s = createRunState(4242);
     setGodMode(s, true);
     const kinds = new Set<string>();
-    const maxSeenX = SPAWN_X + 12; // furthest legitimate entity offset inside a pattern
+    const maxSeenX = SPAWN_X + 34; // furthest legitimate entity offset inside a pattern
     for (let i = 0; i < 60 * 60; i++) {
       stepGame(s, FIXED_DT, EMPTY_INPUT);
       for (const e of s.entities) {
@@ -712,7 +712,7 @@ describe('procedural world', () => {
       }
       expect(s.entities.length).toBeLessThan(90);
     }
-    for (const kind of ['fish', 'stardust', 'shield', 'asteroid', 'mine', 'drone', 'crystal']) {
+    for (const kind of ['fish', 'stardust', 'shield', 'asteroid', 'mine', 'drone', 'crystal', 'sweeper', 'platform']) {
       expect(kinds.has(kind), `expected to see ${kind} within 60s`).toBe(true);
     }
   });

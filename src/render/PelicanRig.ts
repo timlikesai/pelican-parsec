@@ -107,6 +107,7 @@ export class PelicanRig {
   private hitFlash = 0;
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
+  private readonly tmpLeg = new THREE.Vector3();
 
   constructor() {
     this.group.name = 'pelican-rig';
@@ -447,6 +448,7 @@ export class PelicanRig {
 
     /* ---------------- shield bubble ---------------- */
     this.shieldBubble.position.set(0.05, 1.35, 0);
+    this.shieldBubble.geometry.dispose();
     this.shieldBubble.geometry = new THREE.IcosahedronGeometry(1.36, 1);
     const wireMat = new THREE.MeshBasicMaterial({
       color: C.neon, wireframe: true, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
@@ -455,6 +457,7 @@ export class PelicanRig {
     this.shieldBubble.visible = false;
     this.tiltGroup.add(this.shieldBubble);
 
+    this.shieldShell.geometry.dispose();
     this.shieldShell.geometry = new THREE.TorusGeometry(1.28, 0.035, 6, 40, Math.PI * 1.25);
     this.shieldShell.position.set(0.05, 1.35, 0);
     this.shieldShell.rotation.x = Math.PI / 2.35;
@@ -625,7 +628,8 @@ export class PelicanRig {
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     leg.position.set((hip.x + x) / 2, (hip.y + y) / 2, (hip.z + z) / 2);
     leg.scale.set(1, len, 1);
-    leg.quaternion.setFromUnitVectors(UP, new THREE.Vector3(dx, dy, dz).normalize());
+    this.tmpLeg.set(dx, dy, dz).normalize();
+    leg.quaternion.setFromUnitVectors(UP, this.tmpLeg);
   }
 
   dispose(): void {

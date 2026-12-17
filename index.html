@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#050217" />
     <meta
       name="description"
@@ -18,7 +18,7 @@
           id="scene"
           class="scene-canvas"
           aria-label="Pelican Parsec game world: a cosmic pelican riding a glowing bicycle along a starlit causeway"
-        ></canvas>
+        >Pelican Parsec needs HTML canvas and WebGL 2. Enable hardware acceleration or try a current browser.</canvas>
         <div class="screen-vignette" aria-hidden="true"></div>
         <div id="popup-layer" class="popup-layer" aria-hidden="true"></div>
         <div id="boost-vignette" class="boost-vignette" aria-hidden="true"></div>
@@ -41,6 +41,9 @@
               </div>
             </div>
             <div class="best-line">Personal best <span id="hud-best">0</span></div>
+            <div class="mini-route" role="group" aria-label="Sector and distance">
+              <span id="mini-sector">01</span><i></i><span><b id="mini-distance">0</b> m</span>
+            </div>
             <div class="gauges">
               <div class="gauge gauge--wing" id="wing-gauge">
                 <div class="gauge__head"><span>Wing</span><span id="wing-value">100</span></div>
@@ -51,6 +54,11 @@
                 <div class="gauge__bar"><i id="boost-fill"></i></div>
               </div>
             </div>
+            <button id="autopilot-chip" class="autopilot-chip" type="button" aria-pressed="false" hidden title="Toggle autopilot (B)">
+              <span class="autopilot-chip__dot" aria-hidden="true"></span>
+              <span class="autopilot-chip__label"><span id="autopilot-state">Autopilot</span> · <strong id="autopilot-skill">Pilot</strong></span>
+              <span class="autopilot-chip__hint"><kbd>B</kbd><span id="autopilot-action">take over</span></span>
+            </button>
           </div>
 
           <div class="hud__center">
@@ -110,10 +118,13 @@
           <span><kbd>SHIFT</kbd> boost</span>
           <i></i>
           <span><kbd>S</kbd> dive</span>
+          <i></i>
+          <span><kbd>B</kbd> autopilot</span>
         </div>
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
         <!-- ─────────────── Touch controls ─────────────── -->
-        <div id="touch-controls" class="touch-controls" aria-label="Touch controls">
+        <div id="touch-controls" class="touch-controls" role="group" aria-label="Touch controls">
           <div class="touch-cluster touch-cluster--left">
             <button class="touch-btn touch-btn--flap" type="button" data-action="flap" aria-label="Flap or jump">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6m0 0-5 5m5-5 5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -169,22 +180,40 @@
               </div>
             </div>
 
-            <div class="control-deck" aria-label="Controls">
+            <div class="title-extras" role="group" aria-label="Run options">
+              <button id="daily-btn" class="chip-btn chip-btn--daily" type="button" title="Fly today's globally shared daily seed">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 14.2 8l6 .5-4.6 3.9L17 18l-5-3-5 3 1.4-5.6L3.8 8.5l6-.5L12 2.5Z" /></svg>
+                <span>Daily run</span>
+              </button>
+              <label class="autoplay-pick" title="Let a deterministic bot fly — take over any time with B">
+                <span>Autopilot</span>
+                <select id="autoplay-select" aria-label="Autopilot skill">
+                  <option value="off">Off — I'll fly</option>
+                  <option value="rookie">Rookie</option>
+                  <option value="pilot">Pilot</option>
+                  <option value="ace">Ace</option>
+                  <option value="oracle">Oracle</option>
+                </select>
+              </label>
+              <span class="seed-chip">Route seed <strong id="seed-display">random</strong></span>
+            </div>
+
+            <div class="control-deck" role="group" aria-label="Controls">
               <div class="control-item">
                 <div class="keys"><kbd>SPACE</kbd><span class="or">/</span><kbd>W</kbd><span class="or">/</span><kbd>↑</kbd></div>
                 <div class="control-copy"><strong>Flap</strong><small>Tap to hop · hold to soar</small></div>
               </div>
               <div class="control-item">
                 <div class="keys"><kbd>S</kbd><span class="or">/</span><kbd>↓</kbd></div>
-                <div class="control-copy"><strong>Dive</strong><small>Drop fast out of a flap</small></div>
+                <div class="control-copy"><strong>Dive</strong><small>Drop fast · fall through skyways</small></div>
               </div>
               <div class="control-item">
                 <div class="keys"><kbd>F</kbd><span class="or">/</span><kbd>X</kbd></div>
-                <div class="control-copy"><strong>Caw cannon</strong><small>Pop mines, drones &amp; crystals</small></div>
+                <div class="control-copy"><strong>Caw cannon</strong><small>Pop mines, drones, crystals &amp; saws</small></div>
               </div>
               <div class="control-item">
                 <div class="keys"><kbd>SHIFT</kbd></div>
-                <div class="control-copy"><strong>Star boost</strong><small>Hold to burn stardust</small></div>
+                <div class="control-copy"><strong>Star boost</strong><small>Hold to sprint on stardust</small></div>
               </div>
               <div class="control-item control-item--minor">
                 <div class="keys"><kbd>P</kbd><span class="or">/</span><kbd>ESC</kbd></div>
@@ -205,10 +234,10 @@
         </section>
 
         <!-- ─────────────── Pause screen ─────────────── -->
-        <section id="pause-screen" class="overlay pause-screen" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+        <dialog id="pause-screen" class="pause-screen" aria-labelledby="pause-title" hidden>
           <div class="panel panel--pause">
             <p class="eyebrow eyebrow--centered"><span class="eyebrow__dot"></span>Orbit parked<span class="eyebrow__rule"></span></p>
-            <h2 id="pause-title" class="panel-title">Paused</h2>
+            <h1 id="pause-title" class="panel-title">Paused</h1>
             <p class="panel-sub">The stars can wait. Your combo timer, however, is holding its breath.</p>
             <div class="pause-controls">
               <div><kbd>SPACE</kbd><span>Hop / hold to soar</span></div>
@@ -217,23 +246,25 @@
               <div><kbd>SHIFT</kbd><span>Star boost</span></div>
             </div>
             <div class="panel-actions">
-              <button id="resume-btn" class="btn btn--primary btn--compact" type="button"><span class="btn__label">Resume ride</span><span class="btn__key">ESC</span></button>
+              <button id="resume-btn" class="btn btn--primary btn--compact" type="button" autofocus><span class="btn__label">Resume ride</span><span class="btn__key">ESC</span></button>
               <button id="restart-pause-btn" class="btn btn--ghost btn--compact" type="button">Restart run</button>
-              <button id="pause-mute-btn" class="btn btn--ghost btn--compact mute-toggle" type="button" aria-pressed="false">
+              <button id="pause-mute-btn" class="btn btn--ghost btn--compact mute-toggle" type="button" aria-label="Mute sound (M)" aria-pressed="false">
                 <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="M15.2 8.6a5 5 0 0 1 0 6.8M17.8 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
                 <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
                 <span class="sound-label-on">Sound on</span><span class="sound-label-off">Sound off</span>
               </button>
             </div>
-            <p class="panel-footnote">Tip: you can steer the combo into the next sector. Shields absorb one hit each.</p>
+            <p class="panel-footnote">Tip: drop onto skyways for fish, shoot orbital saws, and hold dive to fall through a platform.</p>
+            <p class="panel-footnote pause-meta" id="pause-meta"></p>
           </div>
-        </section>
+            <div class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-live-announcer></div>
+        </dialog>
 
         <!-- ─────────────── Game over screen ─────────────── -->
-        <section id="gameover-screen" class="overlay gameover-screen" role="dialog" aria-modal="true" aria-labelledby="gameover-title" hidden>
+        <dialog id="gameover-screen" class="gameover-screen" aria-labelledby="gameover-title" hidden>
           <div class="panel panel--gameover">
             <p class="eyebrow eyebrow--centered"><span class="eyebrow__dot"></span><span id="gameover-kicker">Signal lost // Ride complete</span><span class="eyebrow__rule"></span></p>
-            <h2 id="gameover-title" class="panel-title panel-title--gameover">Star-crossed.</h2>
+            <h1 id="gameover-title" class="panel-title panel-title--gameover" tabindex="-1" autofocus>Star-crossed.</h1>
             <p class="panel-sub" id="gameover-sub">A bold ride through the cosmos. The pelican will fly again.</p>
             <div class="final-score-row">
               <div class="final-score">
@@ -250,20 +281,28 @@
               <div class="result"><span>Sector reached</span><strong id="gameover-sector">01</strong></div>
               <div class="result"><span>Top speed</span><strong id="gameover-time">0 km/h</strong></div>
             </div>
+            <p class="gameover-extra" id="gameover-extra"></p>
             <div class="panel-actions">
               <button id="restart-btn" class="btn btn--primary btn--compact" type="button"><span class="btn__label">Ride again</span><span class="btn__key">ENTER</span><span class="btn__arrow" aria-hidden="true">→</span></button>
-              <button id="gameover-mute-btn" class="btn btn--ghost btn--compact mute-toggle" type="button" aria-pressed="false">
+              <button id="gameover-mute-btn" class="btn btn--ghost btn--compact mute-toggle" type="button" aria-label="Mute sound (M)" aria-pressed="false">
                 <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="M15.2 8.6a5 5 0 0 1 0 6.8M17.8 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
                 <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
                 <span class="sound-label-on">Sound on</span><span class="sound-label-off">Sound off</span>
               </button>
             </div>
-            <p class="panel-footnote">Every run is procedurally generated. New skies, new hazards, same plucky pelican.</p>
+            <p class="panel-footnote gameover-foot">
+              <span id="gameover-seedline">Seed —</span>
+              <span class="copy-row">
+                <button id="copy-seed-btn" class="mini-btn" type="button" title="Copy a link that replays this exact route">Copy seed link</button>
+                <span id="copy-seed-status" class="copy-status" role="status" aria-live="polite" aria-atomic="true"></span>
+              </span>
+            </p>
           </div>
-        </section>
+            <div class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-live-announcer></div>
+        </dialog>
 
         <!-- ─────────────── Screens ─────────────── -->
-        <div id="loading" class="loading-screen" role="status" aria-live="polite">
+        <div id="loading" class="loading-screen">
           <div class="loading-mark" aria-hidden="true">
             <span></span><span></span><span></span>
           </div>
@@ -282,7 +321,7 @@
           </div>
         </div>
 
-        <div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+        <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-live-announcer></div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

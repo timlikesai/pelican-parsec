@@ -4,8 +4,9 @@ import type { RngHolder } from './rng';
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type PickupKind = 'fish' | 'stardust' | 'shield';
-export type HazardKind = 'asteroid' | 'mine' | 'drone' | 'crystal';
-export type EntityKind = PickupKind | HazardKind;
+export type HazardKind = 'asteroid' | 'mine' | 'drone' | 'crystal' | 'sweeper';
+export type TerrainKind = 'platform';
+export type EntityKind = PickupKind | HazardKind | TerrainKind;
 
 export interface Entity {
   id: number;
@@ -21,6 +22,8 @@ export interface Entity {
   phase: number;
   age: number;
   radius: number;
+  /** Width along X for terrain platforms (optional for legacy kinds). */
+  w?: number;
   alive: boolean;
   hp: number;
   /** Deterministic 0..1 art variation (rock shape, fish hue, etc.). */
@@ -54,6 +57,10 @@ export interface PlayerState {
   boosting: boolean;
   boostEnergy: number;
   fireCooldown: number;
+  /** Grace timer after leaving a platform during which a jump still works. */
+  coyote: number;
+  /** Short grace after diving off a deck that suppresses platform re-landing. */
+  dropThrough: number;
 }
 
 export interface ComboState {
@@ -71,6 +78,11 @@ export interface RunStats {
   shieldsCollected: number;
   hitsTaken: number;
   bestAirHeight: number;
+  sectorClears: number;
+  flawlessSectors: number;
+  platformsLanded: number;
+  /** Damage events (shield breaks + feather hits) attributed by hazard kind. */
+  hitsByKind: Record<HazardKind, number>;
 }
 
 export interface DebugState {
@@ -104,6 +116,10 @@ export interface GameState extends RngHolder {
   nextEntityId: number;
   lastPattern: string;
   lastShieldAt: number;
+  /** stats.hitsTaken at the moment the current sector began (for flawless-sector bonuses). */
+  sectorHitsBaseline: number;
+  /** True when the next non-opening pattern should be the current sector's signature set-piece. */
+  sectorSignaturePending: boolean;
 }
 
 export interface GameInput {
@@ -151,6 +167,8 @@ export interface SimEvent {
   multiplier?: number;
   sector?: number;
   kind?: EntityKind;
+  /** Set on sector events when the previous sector was cleared without taking a hit. */
+  clean?: boolean;
 }
 
 export interface RunSummary {
@@ -163,4 +181,7 @@ export interface RunSummary {
   bestMultiplier: number;
   time: number;
   shieldsCollected: number;
+  sectorClears: number;
+  flawlessSectors: number;
+  hitsByKind: Record<HazardKind, number>;
 }

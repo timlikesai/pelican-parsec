@@ -18,7 +18,9 @@ export class TrackRenderer {
   private readonly railMat: THREE.MeshBasicMaterial;
   private readonly pylonAccent: THREE.MeshBasicMaterial;
   private readonly pylonGold: THREE.MeshBasicMaterial;
-  private readonly pylons: THREE.Group[] = [];
+  private readonly pylons: THREE.InstancedMesh[] = [];
+  private readonly pylonX = new Float32Array(PYLON_COUNT);
+  private readonly pylonDummy = new THREE.Object3D();
   private readonly curTrack = new THREE.Color();
   private readonly curGlow = new THREE.Color();
   private readonly curAccent = new THREE.Color();
@@ -205,30 +207,26 @@ export class TrackRenderer {
     const crystalGeo = new THREE.OctahedronGeometry(0.17, 0);
     const stemGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.5, 5);
     this.geos.push(poleGeo, orbGeo, crystalGeo, stemGeo);
+
+    // Instanced beacons: the same 104 parts as before, submitted as 5 draw calls.
+    const makeInstances = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(geo, mat, count);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false; // they wrap across the entire wide ribbon
+      this.group.add(mesh);
+      return mesh;
+    };
+    this.pylons.push(
+      makeInstances(poleGeo, this.pylonAccent, PYLON_COUNT * 2),
+      makeInstances(stemGeo, this.pylonAccent, PYLON_COUNT * 2),
+      makeInstances(orbGeo, this.pylonGold, PYLON_COUNT * 2),
+      makeInstances(crystalGeo, this.pylonAccent, PYLON_COUNT),
+      makeInstances(crystalGeo, this.pylonGold, PYLON_COUNT),
+    );
     for (let i = 0; i < PYLON_COUNT; i++) {
-      const pylon = new THREE.Group();
-      for (const side of [-1, 1]) {
-        const pole = new THREE.Mesh(poleGeo, this.pylonAccent);
-        pole.position.set(0, 0.26, side * 3.12);
-        pole.rotation.z = side * -0.08;
-        pylon.add(pole);
-        const stem = new THREE.Mesh(stemGeo, this.pylonAccent);
-        stem.position.set(0, 0.12, side * 2.9);
-        stem.rotation.x = side * 0.95;
-        pylon.add(stem);
-        const orb = new THREE.Mesh(orbGeo, this.pylonGold);
-        orb.position.set(0, 0.68, side * 3.16);
-        pylon.add(orb);
-        const shard = new THREE.Mesh(crystalGeo, side === -1 ? this.pylonAccent : this.pylonGold);
-        shard.position.set(-0.62, 0.36, side * 3.85);
-        shard.rotation.set(0.4, 0.8, 0.25);
-        shard.scale.set(0.75, 1.5, 0.75);
-        pylon.add(shard);
-      }
-      pylon.position.x = -TRACK_HALF + 4 + i * PYLON_SPACING;
-      this.group.add(pylon);
-      this.pylons.push(pylon);
+      this.pylonX[i] = -TRACK_HALF + 4 + i * PYLON_SPACING;
     }
+    this.writePylonMatrices(0);
 
     this.setPalette(palette, true);
   }
@@ -255,6 +253,54 @@ export class TrackRenderer {
     this.pylonGold.color.copy(this.curGold);
   }
 
+  /** Compose all beacon transforms into the five instanced part buffers. */
+  private writePylonMatrices(elapsed: number): void {
+    const d = this.pylonDummy;
+    const poles = this.pylons[0];
+    const stems = this.pylons[1];
+    const orbs = this.pylons[2];
+    const shardsAccent = this.pylons[3];
+    const shardsGold = this.pylons[4];
+    let pi = 0;
+    let si = 0;
+    let oi = 0;
+    let ai = 0;
+    let gi = 0;
+    for (let i = 0; i < PYLON_COUNT; i++) {
+      const x = this.pylonX[i];
+      const bob = Math.sin(elapsed * 1.7 + x * 0.3) * 0.025;
+      for (const side of [-1, 1]) {
+        d.position.set(x, bob + 0.26, side * 3.12);
+        d.rotation.set(0, 0, side * -0.08);
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        poles.setMatrixAt(pi++, d.matrix);
+
+        d.position.set(x, bob + 0.12, side * 2.9);
+        d.rotation.set(side * 0.95, 0, 0);
+        d.updateMatrix();
+        stems.setMatrixAt(si++, d.matrix);
+
+        d.position.set(x, bob + 0.68, side * 3.16);
+        d.rotation.set(0, 0, 0);
+        d.updateMatrix();
+        orbs.setMatrixAt(oi++, d.matrix);
+
+        d.position.set(x - 0.62, bob + 0.36, side * 3.85);
+        d.rotation.set(0.4, 0.8, 0.25);
+        d.scale.set(0.75, 1.5, 0.75);
+        d.updateMatrix();
+        if (side === -1) shardsAccent.setMatrixAt(ai++, d.matrix);
+        else shardsGold.setMatrixAt(gi++, d.matrix);
+      }
+    }
+    poles.instanceMatrix.needsUpdate = true;
+    stems.instanceMatrix.needsUpdate = true;
+    orbs.instanceMatrix.needsUpdate = true;
+    shardsAccent.instanceMatrix.needsUpdate = true;
+    shardsGold.instanceMatrix.needsUpdate = true;
+  }
+
   update(dt: number, elapsed: number, speed: number, boost: number): void {
     const step = Math.max(0, dt);
     this.scroll += speed * step;
@@ -272,14 +318,16 @@ export class TrackRenderer {
     this.haloMat.uniforms.uTime.value = elapsed;
 
     const shift = Math.min(4, speed * step);
-    for (const pylon of this.pylons) {
-      pylon.position.x -= shift;
-      if (pylon.position.x < -TRACK_HALF - 2) pylon.position.x += PYLON_COUNT * PYLON_SPACING;
-      pylon.position.y = Math.sin(elapsed * 1.7 + pylon.position.x * 0.3) * 0.025;
+    for (let i = 0; i < PYLON_COUNT; i++) {
+      this.pylonX[i] -= shift;
+      if (this.pylonX[i] < -TRACK_HALF - 2) this.pylonX[i] += PYLON_COUNT * PYLON_SPACING;
     }
+    this.writePylonMatrices(elapsed);
   }
 
   dispose(): void {
+    for (const mesh of this.pylons) mesh.dispose();
+    this.pylons.length = 0;
     for (const g of this.geos) g.dispose();
     for (const m of this.mats) m.dispose();
     this.geos.length = 0;

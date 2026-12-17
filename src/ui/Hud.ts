@@ -5,6 +5,7 @@ import {
   type SectorPalette,
 } from '../game/palettes';
 import { COMBO_WINDOW, distanceToNextSector } from '../game/simulation';
+import { autoplayLabel, isAutoplaySetting } from '../game/runOptions';
 import type { GamePhase, GameState } from '../game/types';
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -25,6 +26,13 @@ export class Hud {
   private readonly app = byId<HTMLElement>('app');
   private readonly score = byId('score');
   private readonly best = byId('hud-best');
+  private readonly miniSector = byId('mini-sector');
+  private readonly miniDistance = byId('mini-distance');
+  private readonly autopilotChip = byId<HTMLButtonElement>('autopilot-chip');
+  private readonly autopilotState = byId('autopilot-state');
+  private readonly autopilotSkillEl = byId('autopilot-skill');
+  private readonly autopilotAction = byId('autopilot-action');
+  private readonly toastEl = byId('toast');
   private readonly comboBadge = byId('combo-badge');
   private readonly comboMult = byId('combo-mult');
   private readonly comboCount = byId('combo-count');
@@ -50,7 +58,7 @@ export class Hud {
   private readonly bannerTagline = byId('sector-banner-tagline');
   private readonly rideHint = byId('ride-hint');
   private readonly hitVignette = byId('hit-vignette');
-  private readonly announcer = byId('sr-announcer');
+  private readonly announcers = Array.from(document.querySelectorAll<HTMLElement>('[data-live-announcer]'));
   private readonly metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   private readonly muteToggles = Array.from(document.querySelectorAll<HTMLButtonElement>('.mute-toggle'));
 
@@ -70,14 +78,57 @@ export class Hud {
   private boostClass = false;
   private bannerTimer: ReturnType<typeof setTimeout> | null = null;
   private hitTimer: ReturnType<typeof setTimeout> | null = null;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastComboWidth = '';
+  private lastProgress = '';
   private readonly featherTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private muted = false;
+  private announceTimer: ReturnType<typeof setTimeout> | null = null;
 
   setPhase(phase: GamePhase): void {
     this.app.dataset.phase = phase;
     if (phase !== 'playing') {
       this.app.classList.remove('is-boosting');
       this.boostClass = false;
+      this.hideToast();
+    }
+  }
+
+  /** Reflect the selected autopilot skill and whether the bot currently has control. */
+  updateAutopilot(selected: string, active: boolean): void {
+    const enabled = isAutoplaySetting(selected) && selected !== 'off';
+    this.autopilotChip.hidden = !enabled;
+    if (!enabled || !isAutoplaySetting(selected)) {
+      this.autopilotChip.classList.remove('is-on');
+      this.autopilotChip.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    this.autopilotChip.classList.toggle('is-on', active);
+    this.autopilotChip.setAttribute('aria-pressed', String(active));
+    this.autopilotChip.title = active
+      ? 'Autopilot flying — press B or tap to take over'
+      : 'Manual flight — press B or tap to re-engage autopilot';
+    this.autopilotState.textContent = active ? 'Autopilot' : 'Manual';
+    this.autopilotSkillEl.textContent = autoplayLabel(selected);
+    this.autopilotAction.textContent = active ? 'take over' : 'engage';
+  }
+
+  /** Short contextual tip above the ride hint (first clank, autopilot takeover, etc.). */
+  showToast(text: string, durationMs = 3000): void {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add('is-visible');
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toastEl.classList.remove('is-visible');
+      this.toastTimer = null;
+    }, durationMs);
+  }
+
+  hideToast(): void {
+    this.toastEl.classList.remove('is-visible');
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
     }
   }
 
@@ -101,7 +152,6 @@ export class Hud {
     this.app.classList.toggle('is-muted', muted);
     for (const btn of this.muteToggles) {
       btn.setAttribute('aria-pressed', String(muted));
-      btn.setAttribute('aria-label', muted ? 'Unmute sound (M)' : 'Mute sound (M)');
       btn.title = muted ? 'Unmute (M)' : 'Mute (M)';
     }
   }
@@ -110,7 +160,7 @@ export class Hud {
     return this.muted;
   }
 
-  update(state: GameState, highScore: number): void {
+  update(state: GameState, highScore: number, assisted = false): void {
     const p = state.player;
 
     /* score + personal best */
@@ -119,7 +169,7 @@ export class Hud {
       this.lastScore = score;
       this.score.textContent = score.toLocaleString('en-US');
     }
-    const bestLive = Math.max(highScore, score);
+    const bestLive = assisted ? highScore : Math.max(highScore, score);
     if (bestLive !== this.lastBest) {
       this.lastBest = bestLive;
       this.best.textContent = bestLive.toLocaleString('en-US');
@@ -145,7 +195,11 @@ export class Hud {
       }
     }
     const timerRatio = combo.count > 0 ? clamp01(combo.timer / COMBO_WINDOW) : 0;
-    this.comboTimer.style.transform = `scaleX(${timerRatio.toFixed(3)})`;
+    const comboWidth = timerRatio.toFixed(2);
+    if (comboWidth !== this.lastComboWidth) {
+      this.lastComboWidth = comboWidth;
+      this.comboTimer.style.transform = `scaleX(${comboWidth})`;
+    }
 
     /* gauges */
     const wing = Math.round(p.wingEnergy);
@@ -180,13 +234,17 @@ export class Hud {
     /* sector instrument */
     if (state.sector !== this.lastSector) {
       this.lastSector = state.sector;
-      this.sectorNum.textContent = String(sectorNumberFor(state.sector)).padStart(2, '0');
+      const no = String(sectorNumberFor(state.sector)).padStart(2, '0');
+      this.sectorNum.textContent = no;
+      this.miniSector.textContent = no;
       this.sectorName.textContent = paletteForSector(state.sector).name;
     }
     const dist = Math.floor(state.distance);
     if (dist !== this.lastDistance) {
       this.lastDistance = dist;
-      this.distance.textContent = dist.toLocaleString('en-US');
+      const formatted = dist.toLocaleString('en-US');
+      this.distance.textContent = formatted;
+      this.miniDistance.textContent = formatted;
     }
     const kmh = Math.round(state.speed * 3.6);
     if (kmh !== this.lastSpeed) {
@@ -195,7 +253,11 @@ export class Hud {
     }
     const remaining = distanceToNextSector(state);
     const progress = clamp01(1 - remaining / SECTOR_LENGTH);
-    this.progressFill.style.transform = `scaleX(${progress.toFixed(3)})`;
+    const progressWidth = progress.toFixed(2);
+    if (progressWidth !== this.lastProgress) {
+      this.lastProgress = progressWidth;
+      this.progressFill.style.transform = `scaleX(${progressWidth})`;
+    }
 
     /* feathers */
     if (p.feathers !== this.lastFeathers) {
@@ -247,7 +309,6 @@ export class Hud {
       this.banner.classList.remove('is-visible');
       this.bannerTimer = null;
     }, 2900);
-    this.announce(`Sector ${sectorNumberFor(sectorIndex)}: ${p.name}. ${p.tagline}`);
   }
 
   hideSectorBanner(): void {
@@ -274,16 +335,24 @@ export class Hud {
   }
 
   announce(text: string): void {
-    // Clearing first guarantees repeated phrases are re-announced by screen readers.
-    this.announcer.textContent = '';
-    window.setTimeout(() => {
-      this.announcer.textContent = text;
-    }, 30);
+    // Clear first (after debouncing) so repeated phrases are re-announced. All
+    // live regions share the update; only the non-inert one speaks (dialogs).
+    if (this.announceTimer) {
+      clearTimeout(this.announceTimer);
+      this.announceTimer = null;
+    }
+    for (const el of this.announcers) el.textContent = '';
+    this.announceTimer = setTimeout(() => {
+      this.announceTimer = null;
+      for (const el of this.announcers) el.textContent = text;
+    }, 40);
   }
 
   dispose(): void {
     if (this.bannerTimer) clearTimeout(this.bannerTimer);
     if (this.hitTimer) clearTimeout(this.hitTimer);
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    if (this.announceTimer) clearTimeout(this.announceTimer);
     for (const t of this.featherTimers.values()) clearTimeout(t);
     this.featherTimers.clear();
   }

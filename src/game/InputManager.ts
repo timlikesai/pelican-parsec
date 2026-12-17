@@ -113,6 +113,29 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return el.isContentEditable === true;
 }
 
+
+/**
+ * True when Enter/Space belongs to a focused native control rather than the
+ * game. Scoped to activation keys so F/W/S/Shift still work if a button holds
+ * focus; duck-typed for the Node test environment.
+ */
+function isNativeActivationTarget(target: EventTarget | null, code: string): boolean {
+  if (code !== 'Enter' && code !== 'NumpadEnter' && code !== 'Space') return false;
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { tagName?: unknown; closest?: unknown; getAttribute?: unknown };
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'BUTTON' || tag === 'SUMMARY') return true;
+  if (tag === 'A' && typeof el.getAttribute === 'function' && el.getAttribute('href') !== null) return true;
+  if (typeof el.closest === 'function') {
+    try {
+      return el.closest('button, a[href], summary, [role="button"]') !== null;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function hasModifierKeys(event: KeyboardEvent): boolean {
   return Boolean(event.ctrlKey || event.metaKey || event.altKey);
 }
@@ -265,6 +288,7 @@ export class InputManager {
     if (isEditableTarget(event.target)) return;
 
     const code = typeof event.code === 'string' ? event.code : '';
+    if (isNativeActivationTarget(event.target, code)) return;
     const action: LogicalAction | undefined = KEY_BINDINGS[code];
     if (action !== undefined && typeof event.preventDefault === 'function') {
       // Mapped keys must not scroll/activate the page (also while repeating).

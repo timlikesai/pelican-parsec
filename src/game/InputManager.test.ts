@@ -338,6 +338,38 @@ describe('InputManager keyboard', () => {
     expectEmptyFrame(manager.poll());
   });
 
+
+  it('Enter/Space on focused native controls are left to the browser', () => {
+    const { manager, target } = makeManager();
+    const enterButton = keyEvent('Enter', { target: { tagName: 'BUTTON' } });
+    const spaceButton = keyEvent('Space', { target: { tagName: 'BUTTON' } });
+    target.dispatch('keydown', enterButton);
+    target.dispatch('keydown', spaceButton);
+    expect(enterButton.wasDefaultPrevented()).toBe(false);
+    expect(spaceButton.wasDefaultPrevented()).toBe(false);
+    expectEmptyFrame(manager.poll());
+
+    const spaceSummary = keyEvent('Space', { target: { tagName: 'SUMMARY' } });
+    target.dispatch('keydown', spaceSummary);
+    expect(spaceSummary.wasDefaultPrevented()).toBe(false);
+    expectEmptyFrame(manager.poll());
+
+    const nestedButton = keyEvent('Space', {
+      target: { closest: (sel: string) => (sel.includes('button') ? {} : null) },
+    });
+    target.dispatch('keydown', nestedButton);
+    expect(nestedButton.wasDefaultPrevented()).toBe(false);
+    expectEmptyFrame(manager.poll());
+  });
+
+  it('gameplay keys still work while a native button holds focus', () => {
+    const { manager, target } = makeManager();
+    const fire = keyEvent('KeyF', { target: { tagName: 'BUTTON' } });
+    target.dispatch('keydown', fire);
+    expect(fire.wasDefaultPrevented()).toBe(true);
+    expect(manager.poll().firePressed).toBe(true);
+  });
+
   it('preventDefault is called for mapped keys only', () => {
     const { manager, target } = makeManager();
     const mapped = keyEvent('Space');

@@ -3,6 +3,7 @@ import {
   paletteForSector,
   sectorIndexFor,
 } from './palettes';
+import { pickPatternFor, signaturePatternForSector, type PatternId } from './patterns';
 import { normalizeSeed, rngNext, rngRange } from './rng';
 import { EMPTY_INPUT } from './types';
 import type {
@@ -20,6 +21,7 @@ import type {
   SimEvent,
   SimEventType,
   PickupKind,
+  TerrainKind,
 } from './types';
 
 /* ------------------------------------------------------------------ */
@@ -46,6 +48,10 @@ export const DIVE_ACCEL = 58.0;
 export const MAX_FALL_SPEED = 25.0;
 export const MAX_HEIGHT = 5.0;
 export const WING_MAX = 100;
+export const COYOTE_TIME = 0.1;
+/** After a dive-off a skyway, ignore platform landings this long so a quick tap cannot re-snap. */
+export const DROP_THROUGH_GRACE = 0.12;
+export const DEFAULT_PLATFORM_WIDTH = 5.6;
 
 export const FIRE_COOLDOWN = 0.22;
 export const CAW_SPEED = 31;
@@ -94,11 +100,15 @@ export function isPickup(kind: EntityKind): kind is PickupKind {
 }
 
 export function isHazard(kind: EntityKind): kind is HazardKind {
-  return kind === 'asteroid' || kind === 'mine' || kind === 'drone' || kind === 'crystal';
+  return kind === 'asteroid' || kind === 'mine' || kind === 'drone' || kind === 'crystal' || kind === 'sweeper';
+}
+
+export function isTerrain(kind: EntityKind): kind is TerrainKind {
+  return kind === 'platform';
 }
 
 export function isBreakable(kind: EntityKind): boolean {
-  return kind === 'mine' || kind === 'drone' || kind === 'crystal';
+  return kind === 'mine' || kind === 'drone' || kind === 'crystal' || kind === 'sweeper';
 }
 
 export function cawPointsFor(kind: EntityKind): number {
@@ -106,8 +116,52 @@ export function cawPointsFor(kind: EntityKind): number {
     case 'mine': return 150;
     case 'drone': return 200;
     case 'crystal': return 120;
+    case 'sweeper': return 180;
     default: return 0;
   }
+}
+
+/**
+ * Bonus for crossing into sector `sectorIndex` (the count of sectors cleared).
+ * Escalates with progress and doubles down on a no-hit sector.
+ */
+export function sectorClearBonus(sectorIndex: number, flawless: boolean): number {
+  const cleared = Math.max(1, Math.floor(Number.isFinite(sectorIndex) ? sectorIndex : 1));
+  const base = 500 + 250 * (cleared - 1);
+  return base + (flawless ? 1000 : 0);
+}
+
+/**
+ * Highest skyway platform top overlapping the player's lane at or below maxTop.
+ * Returns 0 when only the road is below (platforms always sit above y=0).
+ * `nearY` restricts the search to a platform currently supporting that elevation.
+ */
+export function highestPlatformBelow(state: GameState, maxTop = Infinity, nearY?: number): number {
+  let best = 0;
+  for (const e of state.entities) {
+    if (!e.alive || e.kind !== 'platform') continue;
+    const half = (e.w ?? DEFAULT_PLATFORM_WIDTH) * 0.5 + 0.12;
+    if (Math.abs(e.x - PLAYER_X) > half) continue;
+    if (e.y <= 0 || e.y > maxTop + 1e-6) continue;
+    if (nearY !== undefined && Math.abs(e.y - nearY) > 0.14) continue;
+    if (e.y > best) best = e.y;
+  }
+  return best;
+}
+
+/** The hazard kind that caused the most damage events (shield breaks count), or null if untouched. */
+export function topHazardKind(hitsByKind: Partial<Record<HazardKind, number>>): { kind: HazardKind; count: number } | null {
+  const order: HazardKind[] = ['mine', 'sweeper', 'drone', 'crystal', 'asteroid'];
+  let best: HazardKind | null = null;
+  let bestCount = 0;
+  for (const kind of order) {
+    const n = Math.max(0, Math.floor(hitsByKind[kind] ?? 0));
+    if (n > bestCount) {
+      best = kind;
+      bestCount = n;
+    }
+  }
+  return best ? { kind: best, count: bestCount } : null;
 }
 
 export function difficultyAt(distance: number): number {
@@ -126,6 +180,9 @@ export function summarizeRun(state: GameState): RunSummary {
     bestMultiplier: state.combo.bestMultiplier,
     time: state.time,
     shieldsCollected: state.stats.shieldsCollected,
+    sectorClears: state.stats.sectorClears,
+    flawlessSectors: state.stats.flawlessSectors,
+    hitsByKind: { ...state.stats.hitsByKind },
   };
 }
 
@@ -147,6 +204,8 @@ function makePlayer(): PlayerState {
     boosting: false,
     boostEnergy: 55,
     fireCooldown: 0,
+    coyote: 0,
+    dropThrough: 0,
   };
 }
 
@@ -162,6 +221,10 @@ function makeStats(): RunStats {
     shieldsCollected: 0,
     hitsTaken: 0,
     bestAirHeight: 0,
+    sectorClears: 0,
+    flawlessSectors: 0,
+    platformsLanded: 0,
+    hitsByKind: { asteroid: 0, mine: 0, drone: 0, crystal: 0, sweeper: 0 },
   };
 }
 
@@ -188,6 +251,8 @@ function createState(seedInput: number, phase: GamePhase): GameState {
     nextEntityId: 1,
     lastPattern: '',
     lastShieldAt: -999,
+    sectorHitsBaseline: 0,
+    sectorSignaturePending: true,
   };
 }
 
@@ -252,6 +317,8 @@ const DEFAULT_RADIUS: Record<EntityKind, number> = {
   mine: 0.58,
   drone: 0.6,
   crystal: 0.92,
+  sweeper: 0.62,
+  platform: 2.8,
 };
 
 interface EntityOverrides {
@@ -261,6 +328,7 @@ interface EntityOverrides {
   bobFreq?: number;
   hp?: number;
   baseY?: number;
+  w?: number;
 }
 
 function addEntity(
@@ -281,6 +349,8 @@ function addEntity(
     case 'mine': bobAmp = 0.26; bobFreq = 1.8; break;
     case 'drone': bobAmp = 0.18; bobFreq = 2.2; vx = -1.35; break;
     case 'crystal': bobAmp = 0.05; bobFreq = 1.2; break;
+    case 'sweeper': bobAmp = 1.05; bobFreq = 1.35; break;
+    case 'platform': bobAmp = 0; bobFreq = 1; break;
     default: break;
   }
   const entity: Entity = {
@@ -300,9 +370,14 @@ function addEntity(
     rot: rngNext(state),
     seed: rngNext(state),
   };
-  if (kind === 'mine' || kind === 'crystal') entity.hp = 1;
+  if (kind === 'mine' || kind === 'crystal' || kind === 'sweeper') entity.hp = 1;
+  if (kind === 'platform') entity.w = overrides.w ?? DEFAULT_PLATFORM_WIDTH;
   state.entities.push(entity);
   return entity;
+}
+
+function addPlatform(state: GameState, x: number, topY: number, w = DEFAULT_PLATFORM_WIDTH): Entity {
+  return addEntity(state, 'platform', x, topY, { radius: w * 0.5, w, baseY: topY, bobAmp: 0, hp: 1 });
 }
 
 function addFishLine(
@@ -314,54 +389,60 @@ function addFishLine(
   for (let i = 0; i < n; i++) addEntity(state, 'fish', SPAWN_X + xs[i], ys[i]);
 }
 
+/**
+ * Pure spacing helper: metres of gap for a reaction window at the current pace.
+ * Missing boost compensation and late-cycle difficulty surge used to be two
+ * fairness bugs in v1; this function is the single source of truth (and is
+ * directly testable with synthetic rolls).
+ */
+export function reactionGapFor(
+  distance: number,
+  sectorIndex: number,
+  currentSpeed: number,
+  roll: number,
+  extra = 0,
+): number {
+  const t = difficultyAt(distance);
+  const safeRoll = Number.isFinite(roll) ? Math.min(1, Math.max(0, roll)) : 0;
+  const pace = Math.max(baseSpeedAt(distance), Number.isFinite(currentSpeed) ? currentSpeed : 0);
+  const surge = 1 - Math.min(0.15, Math.max(0, sectorIndex - 2) * 0.018);
+  const seconds = Math.max(0.9, (1.32 - 0.18 * t + safeRoll * 0.36) * surge);
+  return pace * seconds + Math.max(0, extra);
+}
+
 function reactionGap(state: GameState, extra: number): number {
-  const t = difficultyAt(state.distance);
-  const base = baseSpeedAt(state.distance);
-  const seconds = 1.32 - 0.18 * t + rngNext(state) * 0.36;
-  return base * seconds + extra;
+  // Schedule in metres from the speed actually being travelled. While boosting
+  // this widens the gap so reaction time stays fair; late sectors add a modest
+  // density surge every cycle instead of plateauing at 1500 m.
+  return reactionGapFor(state.distance, state.sector, state.speed, rngNext(state), extra);
 }
 
-type PatternId =
-  | 'opening'
-  | 'fishArc'
-  | 'rockGarden'
-  | 'slalom'
-  | 'mineField'
-  | 'droneRun'
-  | 'crystalWall'
-  | 'stardustRibbon'
-  | 'shieldCache'
-  | 'starGate';
-
-function pickPattern(state: GameState): PatternId {
-  const d = state.distance;
-  const last = state.lastPattern;
-  const entries: Array<[PatternId, number]> = [
-    ['fishArc', 20],
-    ['stardustRibbon', 15],
-    ['rockGarden', 17],
-    ['crystalWall', d > 55 ? 14 : 0],
-    ['shieldCache', d > 70 && d - state.lastShieldAt > 230 ? 8 : 0],
-    ['starGate', d > 110 ? 12 : 0],
-    ['mineField', d > 145 ? 12 : 0],
-    ['droneRun', d > 210 ? 13 : 0],
-    ['slalom', d > 320 ? 13 : 0],
-  ];
-  let total = 0;
-  for (const [id, weight] of entries) {
-    // Avoid long runs of the same hazard pattern; pure reward patterns may repeat.
-    const damp = id === last && (id === 'rockGarden' || id === 'slalom') ? 0.35 : 1;
-    total += weight * damp;
+function pickNextPattern(state: GameState): PatternId {
+  if (state.sectorSignaturePending) {
+    state.sectorSignaturePending = false;
+    return signaturePatternForSector(state.sector);
   }
-  let roll = rngNext(state) * total;
-  for (const [id, weight] of entries) {
-    const damp = id === last && (id === 'rockGarden' || id === 'slalom') ? 0.35 : 1;
-    roll -= weight * damp;
-    if (roll <= 0) return id;
+  // Pity timer: guarantee a shield cache roughly once per sector if randomness
+  // has not offered one, so shields stay a dependable part of the economy.
+  if (state.distance >= 130 && state.distance - state.lastShieldAt >= 360) {
+    return 'shieldCache';
   }
-  return 'fishArc';
+  return pickPatternFor(
+    {
+      sectorIndex: state.sector,
+      distance: state.distance,
+      lastPattern: state.lastPattern,
+      shieldReady: state.distance - state.lastShieldAt > 230,
+    },
+    () => rngNext(state),
+  );
 }
 
+/**
+ * Spawn one set-piece at SPAWN_X (+ offsets) and return the distance to add to
+ * nextSpawnAt. Offsets are sized so the trailing entity plus `extra` yields a
+ * full reaction gap before the next pattern's base entity arrives.
+ */
 function spawnPattern(state: GameState, pattern: PatternId): number {
   const X = SPAWN_X;
   switch (pattern) {
@@ -394,12 +475,14 @@ function spawnPattern(state: GameState, pattern: PatternId): number {
       addFishLine(state, [2.6, 4.0], [2.55, 2.05]);
       addFishLine(state, [6.4, 7.6], [1.75, 1.6]);
       addEntity(state, 'stardust', X + 9.2, 1.6);
-      // Deliberately spaced past the landing zone of a normal jump over the rock.
-      addEntity(state, 'mine', X + 12.2, 3.05);
+      // High above the normal jump/landing corridor; caw it from a flap or ignore it.
+      addEntity(state, 'mine', X + 12.2, 5.15);
       return reactionGap(state, 12.5);
     }
     case 'mineField': {
-      addEntity(state, 'mine', X, 3.05);
+      // Both mines hover above the tap-jump corridor: caw from a flap or ignore
+      // while focusing on the trailing rock. No low mine hides in the jump arc.
+      addEntity(state, 'mine', X, 4.95, { bobAmp: 0.2, bobFreq: 1.8 });
       addEntity(state, 'mine', X + 3.6, 5.15);
       addEntity(state, 'stardust', X + 1.2, 1.5);
       addEntity(state, 'stardust', X + 2.4, 1.82);
@@ -417,8 +500,6 @@ function spawnPattern(state: GameState, pattern: PatternId): number {
       return reactionGap(state, 6.5);
     }
     case 'crystalWall': {
-      // The big crystal can be jumped or shot. The floating shard sits far above the
-      // landing arc so a normal jump is always safe.
       addEntity(state, 'crystal', X, 1.28, { radius: 0.95 });
       addEntity(state, 'stardust', X + 1.1, 1.6);
       addFishLine(state, [4.4, 5.6], [2.3, 1.9]);
@@ -452,13 +533,84 @@ function spawnPattern(state: GameState, pattern: PatternId): number {
       addEntity(state, 'stardust', X + 4.2, 4.15);
       return reactionGap(state, 5.5);
     }
+
+    /* ---------------- V2 terrain & formation set-pieces ---------------- */
+
+    case 'skyBridge': {
+      // A one-way starlit skyway: drop onto it for a line of fish, or ride beneath.
+      const top = 3.2;
+      addPlatform(state, X + 0.6, top, 7.0);
+      addFishLine(state, [0.9, 2.0, 3.1, 4.1], [top + 0.74, top + 0.92, top + 0.92, top + 0.74]);
+      addEntity(state, 'stardust', X + 2.4, top + 1.5);
+      return reactionGap(state, 8.5);
+    }
+    case 'stairway': {
+      // Two staggered skyways. Ground route stays completely clear underneath.
+      const topA = 3.0;
+      const topB = 3.85;
+      addPlatform(state, X + 0.5, topA, 5.6);
+      addPlatform(state, X + 10.0, topB, 6.0);
+      addFishLine(state, [0.5, 1.5, 2.5], [topA + 0.74, topA + 0.9, topA + 0.74]);
+      addEntity(state, 'stardust', X + 3.0, topA + 1.32);
+      addFishLine(state, [8.2, 9.3, 10.4, 11.5], [topB + 0.72, topB + 0.9, topB + 0.9, topB + 0.72]);
+      addEntity(state, 'stardust', X + 9.8, topB + 1.12);
+      return reactionGap(state, 11.5);
+    }
+    case 'crystalArch': {
+      // Ground shard to jump/caw, then a skyway with a fish line and a high shard.
+      addEntity(state, 'crystal', X, 1.28, { radius: 0.95 });
+      addEntity(state, 'stardust', X + 1.2, 1.7);
+      const top = 3.5;
+      addPlatform(state, X + 6.2, top, 5.8);
+      addFishLine(state, [5.2, 6.4, 7.6], [top + 0.74, top + 0.9, top + 0.74]);
+      addEntity(state, 'stardust', X + 7.0, top + 1.42);
+      addEntity(state, 'crystal', X + 14.6, 5.35, { radius: 0.68 });
+      return reactionGap(state, 15.0);
+    }
+    case 'sweeperAlley': {
+      // Orbital saws guard the air; the road stays safe until a trailing rock.
+      addEntity(state, 'sweeper', X + 0.6, 3.65);
+      addEntity(state, 'sweeper', X + 5.2, 3.75, { bobAmp: 1.0, bobFreq: 1.55 });
+      addEntity(state, 'stardust', X + 1.4, 1.5);
+      addFishLine(state, [1.2, 2.4], [2.0, 1.74]);
+      addEntity(state, 'stardust', X + 5.6, 1.7);
+      addEntity(state, 'asteroid', X + 15.0, 0.68, { radius: 0.78 });
+      addFishLine(state, [13.4, 15.0, 16.6], [1.7, 2.66, 1.7]);
+      return reactionGap(state, 13.0);
+    }
+    case 'tideRun': {
+      // An ebb-and-flow pickup trail over buoy mines, ending in a breather rock.
+      addEntity(state, 'stardust', X + 1.0, 1.65);
+      addEntity(state, 'stardust', X + 2.2, 1.62);
+      addEntity(state, 'stardust', X + 3.4, 1.72);
+      addEntity(state, 'mine', X + 4.6, 3.55, { radius: 0.55, bobAmp: 0.18, bobFreq: 1.9 });
+      addEntity(state, 'mine', X + 8.0, 4.9, { radius: 0.55, bobAmp: 0.2, bobFreq: 2.1 });
+      addEntity(state, 'asteroid', X + 11.4, 0.63, { radius: 0.72 });
+      addFishLine(state, [10.0, 11.4, 12.8], [1.68, 2.62, 1.68]);
+      addFishLine(state, [14.0, 15.2], [1.72, 1.68]);
+      return reactionGap(state, 12.0);
+    }
+    case 'gauntlet': {
+      // Event Horizon final exam: crystal → saw → low mine → skyway → rock.
+      addEntity(state, 'crystal', X, 1.28, { radius: 0.95 });
+      addEntity(state, 'stardust', X + 1.2, 1.62);
+      addEntity(state, 'sweeper', X + 13.5, 3.75);
+      addEntity(state, 'mine', X + 16.8, 3.05, { radius: 0.55 });
+      const top = 3.25;
+      addPlatform(state, X + 20.5, top, 6.0);
+      addFishLine(state, [19.2, 20.5, 21.8], [top + 0.74, top + 0.9, top + 0.74]);
+      addEntity(state, 'stardust', X + 18.9, top + 1.32);
+      addEntity(state, 'asteroid', X + 29.0, 0.68, { radius: 0.78 });
+      addFishLine(state, [27.4, 29.0, 30.6], [1.7, 2.66, 1.7]);
+      return reactionGap(state, 31.0);
+    }
     default:
       return reactionGap(state, 2);
   }
 }
 
 function spawnNext(state: GameState): void {
-  const pattern: PatternId = state.lastPattern === '' ? 'opening' : pickPattern(state);
+  const pattern: PatternId = state.lastPattern === '' ? 'opening' : pickNextPattern(state);
   state.lastPattern = pattern;
   const gap = spawnPattern(state, pattern);
   state.nextSpawnAt += Math.max(12, gap);
@@ -575,6 +727,7 @@ function damagePlayer(state: GameState, hazard: Entity): boolean {
   if (state.debug.godMode || p.invulnerable > 0) return false;
 
   state.stats.hitsTaken += 1;
+  if (isHazard(hazard.kind)) state.stats.hitsByKind[hazard.kind] += 1;
   dropCombo(state);
 
   if (p.shields > 0) {
@@ -635,16 +788,44 @@ function stepPlayer(state: GameState, input: GameInput, dt: number): void {
 
   const canBoost = p.boosting ? p.boostEnergy > 0 : p.boostEnergy >= BOOST_START_MIN;
   updateBoost(state, input.boostHeld && canBoost, dt);
+  p.coyote = Math.max(0, p.coyote - dt);
+  p.dropThrough = Math.max(0, p.dropThrough - dt);
+
+  // Skyways are one-way: they only hold us while they are still under the bike.
+  // Holding dive lets a rider deliberately drop through a platform.
+  if (p.grounded && p.y > 0.001) {
+    const under = highestPlatformBelow(state, p.y + 0.08, p.y);
+    if (under <= 0) {
+      p.grounded = false;
+      p.vy = 0;
+      p.coyote = COYOTE_TIME;
+    } else if (input.diveHeld) {
+      p.grounded = false;
+      p.vy = 0;
+      p.coyote = 0;
+      p.dropThrough = DROP_THROUGH_GRACE;
+    }
+  }
 
   if (p.grounded) {
     if (input.flapPressed) {
       p.grounded = false;
       p.vy = JUMP_VY;
-      p.y = Math.max(p.y, 0.0001);
-      emit(state, 'jump', { x: PLAYER_X, y: p.y, value: 0 });
+      p.coyote = 0;
+      p.dropThrough = 0;
+      p.y += 0.0001;
+      emit(state, 'jump', { x: PLAYER_X, y: p.y, value: p.y });
     }
-  } else if (input.flapPressed && p.wingEnergy > 0.5) {
-    emit(state, 'flap', { x: PLAYER_X, y: p.y + 1.2, value: p.wingEnergy });
+  } else if (input.flapPressed) {
+    if (p.coyote > 0) {
+      // Coyote jump: a slightly late press still launches off a platform edge.
+      p.vy = JUMP_VY;
+      p.coyote = 0;
+      p.dropThrough = 0;
+      emit(state, 'jump', { x: PLAYER_X, y: p.y, value: p.y });
+    } else if (p.wingEnergy > 0) {
+      emit(state, 'flap', { x: PLAYER_X, y: p.y + 1.2, value: p.wingEnergy });
+    }
   }
 
   if (!p.grounded) {
@@ -658,26 +839,48 @@ function stepPlayer(state: GameState, input: GameInput, dt: number): void {
     p.vy -= GRAVITY * dt;
     if (input.diveHeld) p.vy -= DIVE_ACCEL * dt;
     if (p.vy < -MAX_FALL_SPEED) p.vy = -MAX_FALL_SPEED;
+
+    const prevY = p.y;
     p.y += p.vy * dt;
     if (p.y >= MAX_HEIGHT) {
       p.y = MAX_HEIGHT;
       if (p.vy > 0) p.vy = 0;
     }
-    if (p.y <= 0) {
-      const impact = -p.vy;
-      p.y = 0;
-      p.vy = 0;
-      p.grounded = true;
-      emit(state, 'land', { x: PLAYER_X, y: 0, value: impact });
-    } else if (p.y > state.stats.bestAirHeight) {
-      state.stats.bestAirHeight = p.y;
+
+    let landed = false;
+    if (p.vy <= 0) {
+      let top = 0;
+      let support = p.y <= 0; // the road is always underneath
+      if (!input.diveHeld && p.dropThrough <= 0) {
+        const platform = highestPlatformBelow(state, prevY + 0.08);
+        if (platform > 0 && p.y <= platform) {
+          top = platform;
+          support = true;
+        }
+      }
+      if (support) {
+        const impact = -p.vy;
+        p.y = top;
+        p.vy = 0;
+        p.grounded = true;
+        p.coyote = COYOTE_TIME;
+        p.dropThrough = 0;
+        landed = true;
+        if (top > 0.05) state.stats.platformsLanded += 1;
+        emit(state, 'land', { x: PLAYER_X, y: top, value: impact });
+      }
     }
-    if (!thrusting) {
-      p.wingEnergy = Math.min(WING_MAX, p.wingEnergy + WING_REGEN_AIR * dt);
+
+    if (!landed) {
+      if (p.y > state.stats.bestAirHeight) state.stats.bestAirHeight = p.y;
+      if (!thrusting) p.wingEnergy = Math.min(WING_MAX, p.wingEnergy + WING_REGEN_AIR * dt);
+    } else {
+      p.wingEnergy = Math.min(WING_MAX, p.wingEnergy + WING_REGEN_GROUND * dt);
     }
   } else {
-    p.y = 0;
     p.vy = 0;
+    if (p.y < 0) p.y = 0;
+    p.coyote = COYOTE_TIME;
     p.wingEnergy = Math.min(WING_MAX, p.wingEnergy + WING_REGEN_GROUND * dt);
   }
 }
@@ -748,7 +951,8 @@ function updateEntities(state: GameState, dt: number): void {
     entity.age += dt;
     entity.x -= state.speed * dt;
     if (entity.vx !== 0) entity.x += entity.vx * dt;
-    if (entity.x < DESPAWN_X) {
+    const halfWidth = entity.kind === 'platform' ? (entity.w ?? DEFAULT_PLATFORM_WIDTH) * 0.5 : 0;
+    if (entity.x + halfWidth < DESPAWN_X) {
       entity.alive = false;
       continue;
     }
@@ -847,8 +1051,21 @@ export function stepGame(state: GameState, dtInput: number, input: GameInput = E
 
   const newSector = sectorIndexFor(state.distance);
   if (newSector > state.sector) {
+    const clean = state.stats.hitsTaken === state.sectorHitsBaseline;
+    const bonus = sectorClearBonus(newSector, clean);
+    state.bonusScore += bonus;
+    state.stats.sectorClears += 1;
+    if (clean) state.stats.flawlessSectors += 1;
+    state.sectorHitsBaseline = state.stats.hitsTaken;
     state.sector = newSector;
-    emit(state, 'sector', { sector: newSector, value: newSector });
+    state.sectorSignaturePending = true;
+    emit(state, 'sector', {
+      sector: newSector,
+      x: PLAYER_X + 0.2,
+      y: state.player.y + 1.4,
+      value: bonus,
+      clean,
+    });
   }
 
   compact(state);
