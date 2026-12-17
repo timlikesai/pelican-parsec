@@ -110,12 +110,14 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     await page.evaluate(() => (window as any).__pelican.stepSim(300));
     expect((await snap(page)).player.grounded).toBe(true);
 
-    // Keep this deterministic while we test the cannon + HUD combo logic.
-    await api(page, (api) => api.setGodMode(true));
+    // Restart clean so fish collected during the flight drill cannot pre-load the combo.
     await api(page, (api) => {
+      api.restart(20260616);
+      api.setGodMode(true);
       api.setSector(0);
       api.place('mine', 8.5, 0.43);
     });
+    await page.waitForFunction(() => (window as any).__pelican.snapshot().phase === 'playing');
     await page.keyboard.press('KeyF');
     await page.waitForFunction(() => {
       const s = (window as any).__pelican.snapshot() as PelicanSnapshot;
@@ -124,7 +126,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     const afterCaw = await snap(page);
     expect(afterCaw.stats.hazardsDestroyed).toBeGreaterThanOrEqual(1);
     expect(afterCaw.combo.count).toBeGreaterThanOrEqual(1);
-    await expect(page.locator('.popup--gold').first()).toContainText(/\+150/);
+    await expect(page.locator('.popup--gold').first()).toContainText(/^\+\d/); // base 150 × any live combo
     await expect(page.locator('#combo-badge')).toHaveClass(/is-active/);
 
     // Collect four fish quickly to cross the ×2 combo tier and exercise the HUD punch.

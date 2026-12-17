@@ -1669,14 +1669,9 @@ dialog:modal {
   padding: 24px;
   text-align: center;
   background: radial-gradient(ellipse at 50% 32%, #1c0d50 0%, #07031d 62%, #030110 100%);
-  transition:
-    opacity 0.75s ease,
-    visibility 0.75s ease;
 }
 .app:not([data-phase='loading']) .loading-screen {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
+  display: none;
 }
 .loading-mark {
   display: flex;
