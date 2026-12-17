@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#050217" />
+    <meta
+      name="description"
+      content="Pelican Parsec — a cosmic side-scrolling pelican-on-a-bicycle arcade game. Flap, caw and boost across six impossible skies."
+    />
+    <title>Pelican Parsec — A Cosmic Cycling Odyssey</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  </head>
+  <body>
+    <div id="app" class="app" data-phase="loading">
+      <div id="stage" class="stage">
+        <canvas
+          id="scene"
+          class="scene-canvas"
+          aria-label="Pelican Parsec game world: a cosmic pelican riding a glowing bicycle along a starlit causeway"
+        ></canvas>
+        <div class="screen-vignette" aria-hidden="true"></div>
+        <div id="popup-layer" class="popup-layer" aria-hidden="true"></div>
+        <div id="boost-vignette" class="boost-vignette" aria-hidden="true"></div>
+        <div id="hit-vignette" class="hit-vignette" aria-hidden="true"></div>
+        <div class="letterbox letterbox--top" aria-hidden="true"></div>
+        <div class="letterbox letterbox--bottom" aria-hidden="true"></div>
+
+        <!-- ─────────────── In-game HUD ─────────────── -->
+        <header id="hud" class="hud" aria-label="Ride instruments">
+          <div class="hud__left">
+            <div class="score-row">
+              <div class="score-block">
+                <span class="hud-label">Score</span>
+                <span class="score" id="score">0</span>
+              </div>
+              <div class="combo-badge" id="combo-badge" aria-live="off">
+                <span class="combo-badge__mult" id="combo-mult">×1</span>
+                <span class="combo-badge__label" id="combo-count">COMBO 0</span>
+                <span class="combo-badge__timer"><i id="combo-timer"></i></span>
+              </div>
+            </div>
+            <div class="best-line">Personal best <span id="hud-best">0</span></div>
+            <div class="gauges">
+              <div class="gauge gauge--wing" id="wing-gauge">
+                <div class="gauge__head"><span>Wing</span><span id="wing-value">100</span></div>
+                <div class="gauge__bar"><i id="wing-fill"></i></div>
+              </div>
+              <div class="gauge gauge--boost" id="boost-gauge">
+                <div class="gauge__head"><span>Boost</span><span id="boost-value">55</span></div>
+                <div class="gauge__bar"><i id="boost-fill"></i></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud__center">
+            <div class="sector-line"><span class="hud-label">Sector</span> <span id="hud-sector-num">01</span></div>
+            <div class="sector-name" id="hud-sector-name">Nebula Gardens</div>
+            <div class="distance-row">
+              <span class="distance"><span id="hud-distance">0</span><span class="unit">m</span></span>
+              <span class="speed" id="hud-speed">56 km/h</span>
+            </div>
+            <div class="sector-progress" aria-hidden="true"><i id="sector-progress-fill"></i></div>
+          </div>
+
+          <div class="hud__right">
+            <div class="vitals">
+              <div class="feathers" id="hud-feathers" role="img" aria-label="3 feathers remaining">
+                <span class="feather-pip"
+                  ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 3.6C12.6 3.7 5.5 7.8 4.3 15.6c-.1.7 0 1.5.2 2.3 1.8-4.1 4.9-7.1 9.1-8.7-3.2 2.5-5.6 5.9-6.9 9.8 3.6.9 7.7.2 10.2-2.8 2.2-2.6 2.6-7.3 3.5-12.6Z" /></svg
+                ></span>
+                <span class="feather-pip"
+                  ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 3.6C12.6 3.7 5.5 7.8 4.3 15.6c-.1.7 0 1.5.2 2.3 1.8-4.1 4.9-7.1 9.1-8.7-3.2 2.5-5.6 5.9-6.9 9.8 3.6.9 7.7.2 10.2-2.8 2.2-2.6 2.6-7.3 3.5-12.6Z" /></svg
+                ></span>
+                <span class="feather-pip"
+                  ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 3.6C12.6 3.7 5.5 7.8 4.3 15.6c-.1.7 0 1.5.2 2.3 1.8-4.1 4.9-7.1 9.1-8.7-3.2 2.5-5.6 5.9-6.9 9.8 3.6.9 7.7.2 10.2-2.8 2.2-2.6 2.6-7.3 3.5-12.6Z" /></svg
+                ></span>
+              </div>
+              <div class="shields" id="hud-shields" role="img" aria-label="0 shields">
+                <span class="shield-pip"></span>
+                <span class="shield-pip"></span>
+                <span class="shield-pip"></span>
+              </div>
+            </div>
+            <div class="hud__buttons">
+              <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause game (P or Escape)" title="Pause (P / Esc)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.2" /><rect x="13.8" y="5" width="4.2" height="14" rx="1.2" /></svg>
+              </button>
+              <button id="mute-btn" class="icon-btn mute-toggle" type="button" aria-label="Mute sound (M)" aria-pressed="false" title="Mute (M)">
+                <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="M15.2 8.6a5 5 0 0 1 0 6.8M17.8 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- ─────────────── Sector arrival banner ─────────────── -->
+        <div id="sector-banner" class="sector-banner" role="status" aria-live="polite">
+          <span class="sector-banner__eyebrow" id="sector-banner-eyebrow">Sector 02</span>
+          <strong class="sector-banner__name" id="sector-banner-name">Crystal Reach</strong>
+          <span class="sector-banner__tagline" id="sector-banner-tagline">A million singing shards, one silver road.</span>
+        </div>
+
+        <!-- ─────────────── Ride-start hint (desktop) ─────────────── -->
+        <div id="ride-hint" class="ride-hint" aria-hidden="true">
+          <span><kbd>SPACE</kbd> hop · hold to soar</span>
+          <i></i>
+          <span><kbd>F</kbd> caw</span>
+          <i></i>
+          <span><kbd>SHIFT</kbd> boost</span>
+          <i></i>
+          <span><kbd>S</kbd> dive</span>
+        </div>
+
+        <!-- ─────────────── Touch controls ─────────────── -->
+        <div id="touch-controls" class="touch-controls" aria-label="Touch controls">
+          <div class="touch-cluster touch-cluster--left">
+            <button class="touch-btn touch-btn--flap" type="button" data-action="flap" aria-label="Flap or jump">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6m0 0-5 5m5-5 5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              <span>Flap</span>
+            </button>
+            <button class="touch-btn touch-btn--dive" type="button" data-action="dive" aria-label="Dive">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13m0 0 5-5m-5 5-5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              <span>Dive</span>
+            </button>
+          </div>
+          <div class="touch-cluster touch-cluster--right">
+            <button class="touch-btn touch-btn--boost" type="button" data-action="boost" aria-label="Star boost">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13h5.2L9 22l8-12h-5.2L13 2Z" /></svg>
+              <span>Boost</span>
+            </button>
+            <button class="touch-btn touch-btn--fire" type="button" data-action="fire" aria-label="Caw cannon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h5m4-7 8 7-8 7 2.2-7L12 5Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" /></svg>
+              <span>Caw</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- ─────────────── Title screen ─────────────── -->
+        <section id="title-screen" class="overlay title-screen" aria-label="Pelican Parsec title screen">
+          <div class="title-corner">
+            <button id="title-mute-btn" class="pill-btn mute-toggle" type="button" aria-label="Mute sound (M)" aria-pressed="false">
+              <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="M15.2 8.6a5 5 0 0 1 0 6.8M17.8 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+              <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+              <span class="sound-label-on">Sound on</span>
+              <span class="sound-label-off">Sound off</span>
+            </button>
+          </div>
+
+          <div class="title-content">
+            <p class="eyebrow"><span class="eyebrow__dot"></span>A cosmic cycling odyssey<span class="eyebrow__rule"></span></p>
+            <h1 class="logo" aria-label="Pelican Parsec">
+              <span class="logo__pelican">Pelican</span>
+              <span class="logo__parsec">Parsec</span>
+            </h1>
+            <p class="title-tagline">
+              One very long shortcut across six impossible skies. Pedal, flap and caw your way to the edge of everything.
+            </p>
+
+            <div class="title-actions">
+              <button id="start-btn" class="btn btn--primary" type="button">
+                <span class="btn__label">Start the ride</span>
+                <span class="btn__key">ENTER</span>
+                <span class="btn__arrow" aria-hidden="true">→</span>
+              </button>
+              <div class="best-badge">
+                <span>Personal best</span>
+                <strong id="best-title">0</strong>
+              </div>
+            </div>
+
+            <div class="control-deck" aria-label="Controls">
+              <div class="control-item">
+                <div class="keys"><kbd>SPACE</kbd><span class="or">/</span><kbd>W</kbd><span class="or">/</span><kbd>↑</kbd></div>
+                <div class="control-copy"><strong>Flap</strong><small>Tap to hop · hold to soar</small></div>
+              </div>
+              <div class="control-item">
+                <div class="keys"><kbd>S</kbd><span class="or">/</span><kbd>↓</kbd></div>
+                <div class="control-copy"><strong>Dive</strong><small>Drop fast out of a flap</small></div>
+              </div>
+              <div class="control-item">
+                <div class="keys"><kbd>F</kbd><span class="or">/</span><kbd>X</kbd></div>
+                <div class="control-copy"><strong>Caw cannon</strong><small>Pop mines, drones &amp; crystals</small></div>
+              </div>
+              <div class="control-item">
+                <div class="keys"><kbd>SHIFT</kbd></div>
+                <div class="control-copy"><strong>Star boost</strong><small>Hold to burn stardust</small></div>
+              </div>
+              <div class="control-item control-item--minor">
+                <div class="keys"><kbd>P</kbd><span class="or">/</span><kbd>ESC</kbd></div>
+                <div class="control-copy"><strong>Pause</strong><small>Take a breath</small></div>
+              </div>
+              <div class="control-item control-item--minor">
+                <div class="keys"><kbd>M</kbd></div>
+                <div class="control-copy"><strong>Mute</strong><small>Synth soundtrack on/off</small></div>
+              </div>
+            </div>
+
+            <p class="title-footnote">
+              Collect cosmic fish <span>◆</span> Pop void hazards <span>◆</span> Stack shields <span>◆</span> Chase the combo multiplier
+            </p>
+            <p class="portrait-note">↻ Landscape gives you the widest sky.</p>
+          </div>
+          <div class="title-credit">Three.js · procedural everything · DeepSeek V4.1 Flash (Unsloth) × Qwen4</div>
+        </section>
+
+        <!-- ─────────────── Pause screen ─────────────── -->
+        <section id="pause-screen" class="overlay pause-screen" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+          <div class="panel panel--pause">
+            <p class="eyebrow eyebrow--centered"><span class="eyebrow__dot"></span>Orbit parked<span class="eyebrow__rule"></span></p>
+            <h2 id="pause-title" class="panel-title">Paused</h2>
+            <p class="panel-sub">The stars can wait. Your combo timer, however, is holding its breath.</p>
+            <div class="pause-controls">
+              <div><kbd>SPACE</kbd><span>Hop / hold to soar</span></div>
+              <div><kbd>S</kbd><span>Dive</span></div>
+              <div><kbd>F</kbd><span>Caw cannon</span></div>
+              <div><kbd>SHIFT</kbd><span>Star boost</span></div>
+            </div>
+            <div class="panel-actions">
+              <button id="resume-btn" class="btn btn--primary btn--compact" type="button"><span class="btn__label">Resume ride</span><span class="btn__key">ESC</span></button>
+              <button id="restart-pause-btn" class="btn btn--ghost btn--compact" type="button">Restart run</button>
+              <button id="pause-mute-btn" class="btn btn--ghost btn--compact mute-toggle" type="button" aria-pressed="false">
+                <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="M15.2 8.6a5 5 0 0 1 0 6.8M17.8 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                <span class="sound-label-on">Sound on</span><span class="sound-label-off">Sound off</span>
+              </button>
+            </div>
+            <p class="panel-footnote">Tip: you can steer the combo into the next sector. Shields absorb one hit each.</p>
+          </div>
+        </section>
+
+        <!-- ─────────────── Game over screen ─────────────── -->
+        <section id="gameover-screen" class="overlay gameover-screen" role="dialog" aria-modal="true" aria-labelledby="gameover-title" hidden>
+          <div class="panel panel--gameover">
+            <p class="eyebrow eyebrow--centered"><span class="eyebrow__dot"></span><span id="gameover-kicker">Signal lost // Ride complete</span><span class="eyebrow__rule"></span></p>
+            <h2 id="gameover-title" class="panel-title panel-title--gameover">Star-crossed.</h2>
+            <p class="panel-sub" id="gameover-sub">A bold ride through the cosmos. The pelican will fly again.</p>
+            <div class="final-score-row">
+              <div class="final-score">
+                <span class="hud-label">Final score</span>
+                <strong id="gameover-score">0</strong>
+              </div>
+              <div class="new-best" id="gameover-new-best" hidden>✦ New personal best</div>
+            </div>
+            <div class="result-grid">
+              <div class="result"><span>Distance</span><strong id="gameover-distance">0 m</strong></div>
+              <div class="result"><span>Fish caught</span><strong id="gameover-fish">0</strong></div>
+              <div class="result"><span>Hazards popped</span><strong id="gameover-drones">0</strong></div>
+              <div class="result"><span>Best combo</span><strong id="gameover-combo">×1</strong></div>
+              <div class="result"><span>Sector reached</span><strong id="gameover-sector">01</strong></div>
+              <div class="result"><span>Top speed</span><strong id="gameover-time">0 km/h</strong></div>
+            </div>
+            <div class="panel-actions">
+              <button id="restart-btn" class="btn btn--primary btn--compact" type="button"><span class="btn__label">Ride again</span><span class="btn__key">ENTER</span><span class="btn__arrow" aria-hidden="true">→</span></button>
+              <button id="gameover-mute-btn" class="btn btn--ghost btn--compact mute-toggle" type="button" aria-pressed="false">
+                <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="M15.2 8.6a5 5 0 0 1 0 6.8M17.8 6a8.4 8.4 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 4V5.5L7.4 9.5H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                <span class="sound-label-on">Sound on</span><span class="sound-label-off">Sound off</span>
+              </button>
+            </div>
+            <p class="panel-footnote">Every run is procedurally generated. New skies, new hazards, same plucky pelican.</p>
+          </div>
+        </section>
+
+        <!-- ─────────────── Screens ─────────────── -->
+        <div id="loading" class="loading-screen" role="status" aria-live="polite">
+          <div class="loading-mark" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <p class="loading-title">Tuning the starlight</p>
+          <p class="loading-sub">Inflating tyres · polishing beak · warming up the synth</p>
+        </div>
+
+        <div id="fatal" class="fatal-screen" role="alert" hidden>
+          <div class="panel panel--fatal">
+            <p class="eyebrow eyebrow--centered"><span class="eyebrow__dot"></span>Engine trouble<span class="eyebrow__rule"></span></p>
+            <h2 class="panel-title">The cosmos needs WebGL.</h2>
+            <p class="panel-sub" id="fatal-message">Your browser could not start the 3D engine. Enable hardware acceleration or try a current version of Chrome, Edge, Firefox or Safari.</p>
+            <div class="panel-actions">
+              <button id="fatal-retry" class="btn btn--primary btn--compact" type="button"><span class="btn__label">Try again</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
