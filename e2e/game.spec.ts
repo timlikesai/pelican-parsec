@@ -593,13 +593,16 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     expect(started.renderer.autoQuality).toBe(false);
     expect(started.renderer.renderScale).toBe(1);
 
-    const placed = await api(page, (api) => {
-      api.place('platform', 12, 3.2);
-      const sweeperId = api.place('sweeper', 18, 2.4);
-      return { sweeperId };
+    // Place and dump in one evaluate so slow CI frames cannot move the entities first.
+    const placed = await page.evaluate(() => {
+      const dbg = (window as any).__pelican;
+      const platformId = dbg.place('platform', 12, 3.2);
+      const sweeperId = dbg.place('sweeper', 18, 2.4);
+      return { platformId, sweeperId, entities: dbg.dumpEntities() };
     });
+    expect(typeof placed.platformId).toBe('number');
     expect(typeof placed.sweeperId).toBe('number');
-    const entities = await api(page, (api) => api.dumpEntities());
+    const entities = placed.entities as any[];
     const platform = entities.find((e: any) => e.kind === 'platform');
     const sweeper = entities.find((e: any) => e.kind === 'sweeper');
     expect(platform).toMatchObject({ kind: 'platform', y: 3.2, baseY: 3.2, w: 5.6, alive: true });
