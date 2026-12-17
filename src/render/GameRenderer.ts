@@ -24,6 +24,17 @@ const POPUP_LIFETIME = 1.15;
 /** Menu scenes only need 30 fps; gameplay stays uncapped for the governor. */
 const MENU_FRAME_INTERVAL = 1 / 30;
 
+/** True for CPU rasterizers (SwiftShader/llvmpipe): drop costly MSAA and HiDPI. */
+function isSoftwareRenderer(gl: WebGLRenderingContext): boolean {
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL: number } | null;
+    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : '';
+    return /swiftshader|llvmpipe|softpipe|software/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 export interface GameRendererOptions {
   canvas: HTMLCanvasElement;
   popupLayer: HTMLElement;
@@ -50,6 +61,8 @@ export interface RendererStats {
   /** Most recent completed governor sampling window in frames per second (0 before first). */
   fpsEstimate: number;
   autoQuality: boolean;
+  /** True when running on a CPU WebGL rasterizer (MSAA + HiDPI automatically lowered). */
+  softwareRenderer: boolean;
   governorReductions: number;
   governorUpgrades: number;
   liveParticles: number;
@@ -106,6 +119,7 @@ export class GameRenderer {
   private readonly popups: PopupItem[] = [];
   private readonly popupPool: HTMLDivElement[] = [];
   private readonly governor: PerformanceGovernor;
+  private readonly softwareRenderer: boolean;
 
   private palette: SectorPalette = paletteForSector(0);
   private lastSector = -1;
@@ -152,6 +166,7 @@ export class GameRenderer {
     // Keep accumulating renderer.info across all composer passes; stats reset per frame below.
     this.renderer.info.autoReset = false;
     this.renderer.setClearColor(0x050217, 1);
+    this.softwareRenderer = isSoftwareRenderer(this.renderer.getContext());
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x050217);
@@ -213,7 +228,7 @@ export class GameRenderer {
 
     const renderTarget = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: this.softwareRenderer ? 0 : 4,
     });
     this.composer = new EffectComposer(this.renderer, renderTarget);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -232,7 +247,7 @@ export class GameRenderer {
     this.viewW = w;
     this.viewH = h;
     this.aspect = w / h;
-    const cap = this.aspect < 1 ? 1.5 : 1.75;
+    const cap = this.softwareRenderer ? 1 : this.aspect < 1 ? 1.5 : 1.75;
     this.baseDpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, cap);
     this.dpr = this.resolveDpr();
     this.renderer.setPixelRatio(this.dpr);
@@ -330,6 +345,7 @@ export class GameRenderer {
       renderScale: this.governor.scale,
       fpsEstimate: this.governor.fps,
       autoQuality: this.governor.enabled,
+      softwareRenderer: this.softwareRenderer,
       governorReductions: this.governor.reductions,
       governorUpgrades: this.governor.upgrades,
       liveParticles: this.particles.activeCount,

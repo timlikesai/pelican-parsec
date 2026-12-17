@@ -10,8 +10,8 @@ const baseURL = externalBase ?? 'http://127.0.0.1:5173';
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 60_000,
-  expect: { timeout: 10_000 },
+  timeout: 120_000, // CI software-GL frames can stall for seconds on cold shaders
+  expect: { timeout: 20_000 },
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -19,9 +19,10 @@ export default defineConfig({
   use: {
     baseURL,
     headless: true,
-    viewport: { width: 1440, height: 900 },
-    actionTimeout: 12_000,
-    navigationTimeout: 20_000,
+    // 1152×720 keeps the 16:10 aspect/desktop CSS while cutting SwiftShader pixels ~36%.
+    viewport: { width: 1152, height: 720 },
+    actionTimeout: 20_000,
+    navigationTimeout: 30_000,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'off',

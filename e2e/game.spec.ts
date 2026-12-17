@@ -263,7 +263,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
 
     // --- Game over overlay + persisted best score ---
     await api(page, (api) => api.forceGameOver());
-    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 30_000 });
     await page.waitForFunction(() => (window as any).__pelican.snapshot().overlay === 'gameover');
     const over = await snap(page);
     expect(over.phase).toBe('gameover');
@@ -298,7 +298,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => (window as any).__pelican.snapshot().phase === 'playing');
     await api(page, (api) => api.forceGameOver());
-    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 30_000 });
     const over2 = await snap(page);
     expect(over2.overlay).toBe('gameover');
     expect(over2.runs).toBe(3);
@@ -395,7 +395,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
       const stats = (window as any).__audioStats;
       return stats.contexts.length === 1 && stats.contexts[0].state === 'running';
     });
-    await page.waitForFunction(() => (window as any).__audioStats.osc >= 6 && (window as any).__audioStats.gain >= 10, null, { timeout: 12_000 });
+    await page.waitForFunction(() => (window as any).__audioStats.osc >= 6 && (window as any).__audioStats.gain >= 10, null, { timeout: 20_000 });
     const audioStats = await page.evaluate(() => {
       const stats = (window as any).__audioStats;
       return { contexts: stats.contexts.length, state: stats.contexts[0].state as string, osc: stats.osc as number, gain: stats.gain as number };
@@ -455,7 +455,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
 
     // Finish, inspect diagnosis + seed footer, then copy a replay link.
     await api(page, (api) => api.forceGameOver());
-    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#gameover-extra')).toContainText('Ride time');
     await expect(page.locator('#gameover-extra')).toContainText(/Trouble:|Untouched by the void/);
     await expect(page.locator('#gameover-seedline')).toHaveText(`Seed ${expectedDaily} · Daily run`);
@@ -547,7 +547,7 @@ test.describe('Pelican Parsec — desktop playthrough', () => {
 
     // Finish this run: overlay shows autopilot + seed metadata consistently.
     await api(page, (api) => api.forceGameOver());
-    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#gameover-extra')).toContainText('Autopilot Oracle');
     await expect(page.locator('#gameover-extra')).toContainText('Flawless sectors');
     await expect(page.locator('#gameover-seedline')).toHaveText('Seed 20260616 · Fixed seed');
@@ -808,7 +808,7 @@ test.describe('Pelican Parsec — mobile & responsive', () => {
 
     // Overlay fits narrow portrait and Ride Again works via tap.
     await api(page, (api) => api.forceGameOver());
-    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 30_000 });
     const panelBox = await page.locator('.panel--gameover').boundingBox();
     expect(panelBox).not.toBeNull();
     expect(panelBox!.x).toBeGreaterThanOrEqual(0);
@@ -863,7 +863,7 @@ test.describe('Pelican Parsec — modern web standards', () => {
     // Game over focuses its heading (keeps the tall panel scrolled to the top);
     // Tab to Sound and activate it with Enter without restarting the run.
     await api(page, (api) => api.forceGameOver());
-    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameover-screen')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#gameover-title')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.locator('#restart-btn')).toBeFocused();
