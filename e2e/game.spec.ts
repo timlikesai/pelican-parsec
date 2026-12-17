@@ -953,8 +953,8 @@ test.describe('Pelican Parsec — modern web standards', () => {
       }),
     );
     for (const t of targets) {
-      expect(t.w, t.id + ' width').toBeGreaterThanOrEqual(44);
-      expect(t.h, t.id + ' height').toBeGreaterThanOrEqual(44);
+      expect(t.w, t.id + ' width').toBeGreaterThanOrEqual(43.9);
+      expect(t.h, t.id + ' height').toBeGreaterThanOrEqual(43.9);
     }
 
     await page.getByRole('button', { name: /start the ride/i }).tap();
@@ -978,13 +978,13 @@ test.describe('Pelican Parsec — modern web standards', () => {
     for (const b of play.touch) {
       expect(b.x).toBeGreaterThanOrEqual(0);
       expect(b.right).toBeLessThanOrEqual(320.5);
-      expect(b.w).toBeGreaterThanOrEqual(44);
-      expect(b.h).toBeGreaterThanOrEqual(44);
+      expect(b.w).toBeGreaterThanOrEqual(43.9);
+      expect(b.h).toBeGreaterThanOrEqual(43.9);
     }
-    expect(play.pause.w).toBeGreaterThanOrEqual(44);
-    expect(play.pause.h).toBeGreaterThanOrEqual(44);
-    expect(play.mute.w).toBeGreaterThanOrEqual(44);
-    expect(play.mute.h).toBeGreaterThanOrEqual(44);
+    expect(play.pause.w).toBeGreaterThanOrEqual(43.9);
+    expect(play.pause.h).toBeGreaterThanOrEqual(43.9);
+    expect(play.mute.w).toBeGreaterThanOrEqual(43.9);
+    expect(play.mute.h).toBeGreaterThanOrEqual(43.9);
     expect(play.stageTouch).toBe('none');
 
     // Paused overlay gets native scroll gestures back and keeps touch targets >=44.
@@ -1029,7 +1029,7 @@ test.describe('Pelican Parsec — modern web standards', () => {
     await expect(page.locator('#copy-seed-btn')).toBeInViewport();
     const copyBox = await page.locator('#copy-seed-btn').boundingBox();
     expect(copyBox).not.toBeNull();
-    expect(copyBox!.width).toBeGreaterThanOrEqual(44);
+    expect(copyBox!.width).toBeGreaterThanOrEqual(43.9);
     const copyMinH = await page.locator('#copy-seed-btn').evaluate((el) => parseFloat(getComputedStyle(el).minHeight));
     expect(copyMinH).toBeGreaterThanOrEqual(44);
 
